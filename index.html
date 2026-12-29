@@ -1,0 +1,3856 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CHAMBER // 12 — Survival Horror Roulette</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg-web: #09090b;
+      --bg-dark: #060607;
+      --bg-panel: rgba(14, 12, 12, 0.92);
+      --border-rust: #3c2f2a;
+      --text-main: #d8cfc2;
+      --text-dim: #8a7f74;
+      --blood: #b51a1a;
+      --blood-bright: #ff2a2a;
+      --blank: #347096;
+      --blank-bright: #5db2e8;
+      --amber: #d99b26;
+      --crt-green: #4ad95b;
+      --lobby-blue: #C6E2FF;
+      --lobby-ink: #111318;
+      --font-mono: 'Courier New', Courier, monospace;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+    }
+
+    html, body {
+      width: 100%;
+      height: 100%;
+      background: var(--bg-dark);
+      color: var(--text-main);
+      font-family: var(--font-mono);
+      overflow: hidden;
+    }
+
+    /* Khung game toàn màn hình */
+    #game-viewport {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      background: var(--bg-dark);
+      overflow: hidden;
+    }
+
+    .mini-hud-btn {
+      background: rgba(14, 11, 10, 0.88);
+      color: var(--text-main);
+      border: 1px solid var(--border-rust);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      cursor: pointer;
+      transition: all 0.16s ease;
+    }
+
+    .mini-hud-btn:hover {
+      border-color: var(--amber);
+      color: var(--amber);
+    }
+
+    /* ================= CANVAS & OVERLAYS ================= */
+    #fx-canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      pointer-events: none;
+    }
+
+    .vhs-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 80;
+      pointer-events: none;
+      background: repeating-linear-gradient(
+        0deg,
+        rgba(0, 0, 0, 0.2) 0px,
+        rgba(0, 0, 0, 0.2) 1px,
+        transparent 1px,
+        transparent 3px
+      );
+      opacity: 0.55;
+      animation: vhs-flicker 0.14s infinite;
+    }
+
+    .vignette-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 75;
+      pointer-events: none;
+      background: radial-gradient(circle at 50% 45%, transparent 40%, rgba(0, 0, 0, 0.86) 100%);
+      transition: box-shadow 0.4s ease;
+    }
+
+    .vignette-overlay.low-hp {
+      box-shadow: inset 0 0 120px rgba(181, 26, 26, 0.7);
+      animation: heartbeat-vignette 1.3s infinite;
+    }
+
+    .damage-flash {
+      position: absolute;
+      inset: 0;
+      z-index: 85;
+      pointer-events: none;
+      background: rgba(180, 10, 10, 0);
+      transition: background 0.12s ease-out;
+    }
+
+    .damage-flash.active {
+      background: rgba(190, 15, 15, 0.55);
+    }
+
+    /* ================= SCREENS ================= */
+    .screen {
+      position: absolute;
+      inset: 0;
+      z-index: 10;
+      display: none;
+    }
+
+    .screen.active {
+      display: flex;
+    }
+
+    .hidden {
+      display: none !important;
+    }
+
+    /* ================= MAIN MENU (TITLE + CHƠI ON RIGHT) ================= */
+    #menu-screen {
+      align-items: center;
+      justify-content: flex-end;
+      padding: 40px 8%;
+      background: radial-gradient(circle at 25% 50%, rgba(120, 20, 20, 0.16), rgba(5, 5, 6, 0.92) 70%);
+    }
+
+    .menu-right-stack {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 24px;
+      text-align: right;
+      z-index: 5;
+    }
+
+    .game-title {
+      font-size: clamp(2.2rem, 5vw, 3.8rem);
+      letter-spacing: 6px;
+      color: #f3ece2;
+      text-shadow: 3px 0 rgba(255, 42, 42, 0.7), -2px 0 rgba(93, 178, 232, 0.45);
+    }
+
+    .btn-play-right {
+      background: var(--blood);
+      color: #fff;
+      border: 2px solid var(--blood-bright);
+      border-radius: 8px;
+      padding: 14px 48px;
+      font-family: var(--font-mono);
+      font-size: 1.15rem;
+      font-weight: bold;
+      letter-spacing: 4px;
+      cursor: pointer;
+      box-shadow: 0 0 24px rgba(181, 26, 26, 0.55);
+      transition: all 0.18s ease;
+    }
+
+    .btn-play-right:hover {
+      background: #d82222;
+      transform: translateY(-2px) scale(1.03);
+      box-shadow: 0 0 34px rgba(255, 42, 42, 0.8);
+    }
+
+    /* ================= 3D LOBBY ================= */
+    #lobby-screen {
+      background: #1a2430;
+    }
+
+    #lobby-canvas-wrap {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 1;
+      cursor: grab;
+    }
+
+    #lobby-canvas-wrap.pointer {
+      cursor: pointer;
+    }
+
+    #lobby-canvas-wrap.dragging {
+      cursor: grabbing;
+    }
+
+    .lobby-hud-top {
+      position: absolute;
+      top: 14px;
+      left: 14px;
+      right: 14px;
+      z-index: 15;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+    }
+
+    .lobby-badge {
+      background: var(--lobby-blue);
+      color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink);
+      border-radius: 10px;
+      padding: 6px 14px;
+      font-weight: bold;
+      font-size: 0.82rem;
+      letter-spacing: 1.5px;
+      box-shadow: 4px 4px 0 var(--lobby-ink);
+      pointer-events: auto;
+    }
+
+    .lobby-hint {
+      position: absolute;
+      bottom: 14px;
+      left: 50%;
+      transform: translateX(-50%);
+      z-index: 15;
+      background: rgba(198, 226, 255, 0.94);
+      color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink);
+      border-radius: 10px;
+      padding: 6px 16px;
+      font-size: 0.78rem;
+      font-weight: bold;
+      box-shadow: 4px 4px 0 var(--lobby-ink);
+      pointer-events: none;
+      white-space: nowrap;
+    }
+
+    .lobby-hover-label {
+      position: absolute;
+      z-index: 16;
+      background: var(--lobby-blue);
+      color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink);
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-size: 0.78rem;
+      font-weight: bold;
+      box-shadow: 3px 3px 0 var(--lobby-ink);
+      pointer-events: none;
+      transform: translate(-50%, -140%);
+    }
+
+    .radio-toast {
+      position: absolute;
+      top: 60px;
+      right: 16px;
+      z-index: 18;
+      background: var(--lobby-blue);
+      color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink);
+      border-radius: 10px;
+      padding: 8px 14px;
+      font-size: 0.78rem;
+      font-weight: bold;
+      box-shadow: 4px 4px 0 var(--lobby-ink);
+    }
+
+    /* ================= 2D CEL-SHADED LOBBY MODALS (#C6E2FF) ================= */
+    .toon-modal-backdrop {
+      position: absolute;
+      inset: 0;
+      z-index: 40;
+      background: rgba(10, 14, 22, 0.72);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .toon-modal {
+      background: var(--lobby-blue);
+      color: var(--lobby-ink);
+      border: 4px solid var(--lobby-ink);
+      border-radius: 16px;
+      box-shadow: 8px 8px 0 var(--lobby-ink);
+      width: 100%;
+      max-width: 680px;
+      max-height: 90%;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .toon-modal.small {
+      max-width: 460px;
+    }
+
+    .toon-modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 18px;
+      border-bottom: 3px solid var(--lobby-ink);
+      background: #b1d6fc;
+    }
+
+    .toon-modal-title {
+      font-size: 1rem;
+      font-weight: bold;
+      letter-spacing: 1.5px;
+    }
+
+    .toon-close-btn {
+      width: 34px;
+      height: 34px;
+      background: var(--lobby-blue);
+      color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink);
+      border-radius: 8px;
+      font-size: 1.1rem;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 3px 3px 0 var(--lobby-ink);
+    }
+
+    .toon-close-btn:hover {
+      background: #ff9c9c;
+    }
+
+    .toon-btn {
+      background: #77e69b;
+      color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink);
+      border-radius: 10px;
+      padding: 10px 22px;
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 4px 4px 0 var(--lobby-ink);
+      transition: transform 0.1s ease;
+    }
+
+    .toon-btn:hover {
+      transform: translate(-1px, -1px);
+    }
+
+    .toon-btn:active {
+      transform: translate(2px, 2px);
+      box-shadow: 1px 1px 0 var(--lobby-ink);
+    }
+
+    .toon-btn.cancel {
+      background: #ff9b9b;
+    }
+
+    /* Bar Modal */
+    .bar-modal-body {
+      padding: 22px 20px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+    }
+
+    .bar-question {
+      font-size: 1.35rem;
+      font-weight: bold;
+    }
+
+    .bar-loadout-preview {
+      width: 100%;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      font-size: 0.84rem;
+    }
+
+    .bar-item-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: #e6f2ff;
+      border: 2px solid var(--lobby-ink);
+      border-radius: 8px;
+      padding: 4px 9px;
+      font-weight: bold;
+      font-size: 0.78rem;
+      box-shadow: 2px 2px 0 var(--lobby-ink);
+    }
+
+    .bar-item-pill svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    .bar-actions {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+    }
+
+    /* Computer Loadout Modal (Fixed Top 5 Slots + Scrollable Bottom Pool) */
+    .computer-body {
+      display: flex;
+      flex-direction: column;
+      flex: 1;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    .loadout-fixed-top {
+      flex: 0 0 auto;
+      padding: 14px 16px;
+      background: #d8ebff;
+      border-bottom: 3px solid var(--lobby-ink);
+    }
+
+    .loadout-section-label {
+      font-size: 0.78rem;
+      font-weight: bold;
+      margin-bottom: 8px;
+      letter-spacing: 1px;
+    }
+
+    .loadout-slots {
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+    }
+
+    .loadout-slot {
+      height: 76px;
+      background: #eef6ff;
+      border: 3px dashed var(--lobby-ink);
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      padding: 4px;
+      cursor: pointer;
+      font-size: 0.68rem;
+      font-weight: bold;
+      text-align: center;
+      transition: all 0.14s ease;
+    }
+
+    .loadout-slot.filled {
+      border-style: solid;
+      background: #ffffff;
+      box-shadow: 3px 3px 0 var(--lobby-ink);
+    }
+
+    .loadout-slot.filled:hover {
+      background: #ffe0e0;
+    }
+
+    .loadout-slot svg {
+      width: 28px;
+      height: 28px;
+    }
+
+    .loadout-scroll-bottom {
+      flex: 1 1 auto;
+      overflow-y: auto;
+      padding: 14px 16px;
+      min-height: 180px;
+      max-height: 300px;
+    }
+
+    .loadout-pool-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+      gap: 9px;
+    }
+
+    .pool-card {
+      background: #ffffff;
+      border: 3px solid var(--lobby-ink);
+      border-radius: 10px;
+      padding: 8px 6px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 5px;
+      cursor: pointer;
+      box-shadow: 3px 3px 0 var(--lobby-ink);
+      transition: transform 0.12s ease, background 0.12s ease;
+      text-align: center;
+    }
+
+    .pool-card:hover {
+      background: #fff4b8;
+      transform: translateY(-2px);
+    }
+
+    .pool-card svg {
+      width: 30px;
+      height: 30px;
+    }
+
+    .pool-card-name {
+      font-size: 0.72rem;
+      font-weight: bold;
+    }
+
+    /* Bookshelf Codex Modal */
+    .codex-body {
+      padding: 18px 16px;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .codex-arrow {
+      width: 42px;
+      height: 54px;
+      flex-shrink: 0;
+      background: #ffffff;
+      color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink);
+      border-radius: 10px;
+      font-size: 1.3rem;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: 3px 3px 0 var(--lobby-ink);
+    }
+
+    .codex-arrow:hover {
+      background: #fff3b0;
+    }
+
+    .codex-page {
+      flex: 1;
+      background: #f5faff;
+      border: 3px solid var(--lobby-ink);
+      border-radius: 12px;
+      padding: 18px;
+      box-shadow: 4px 4px 0 var(--lobby-ink);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .codex-icon-wrap {
+      width: 68px;
+      height: 68px;
+      background: var(--lobby-blue);
+      border: 3px solid var(--lobby-ink);
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 3px 3px 0 var(--lobby-ink);
+    }
+
+    .codex-icon-wrap svg {
+      width: 42px;
+      height: 42px;
+    }
+
+    .codex-item-name {
+      font-size: 1.25rem;
+      font-weight: bold;
+      letter-spacing: 1px;
+    }
+
+    .codex-table {
+      width: 100%;
+      border-collapse: collapse;
+      border: 3px solid var(--lobby-ink);
+      background: #ffffff;
+      font-size: 0.82rem;
+      line-height: 1.48;
+    }
+
+    .codex-table td {
+      border: 2px solid var(--lobby-ink);
+      padding: 10px 12px;
+      text-align: left;
+    }
+
+    .codex-page-num {
+      font-size: 0.76rem;
+      font-weight: bold;
+      opacity: 0.75;
+    }
+
+    /* ================= MAIN GAME SCREEN ================= */
+    #game-screen {
+      flex-direction: column;
+      justify-content: space-between;
+      align-items: center;
+      padding: 12px 14px;
+      background: radial-gradient(circle at 50% 20%, #1c1512 0%, #070606 72%);
+    }
+
+    .game-top-bar {
+      width: 100%;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      z-index: 20;
+      pointer-events: none;
+    }
+
+    .stage-pill {
+      background: rgba(14, 11, 10, 0.88);
+      border: 1px solid var(--border-rust);
+      border-radius: 8px;
+      padding: 5px 12px;
+      font-size: 0.78rem;
+      color: var(--amber);
+      letter-spacing: 1.5px;
+      pointer-events: auto;
+    }
+
+    .turn-toast-wrap {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .turn-banner {
+      font-size: 0.78rem;
+      font-weight: bold;
+      letter-spacing: 2px;
+      padding: 3px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--crt-green);
+      color: var(--crt-green);
+      background: rgba(0, 0, 0, 0.78);
+    }
+
+    .turn-banner.dealer-turn {
+      border-color: var(--blood-bright);
+      color: var(--blood-bright);
+    }
+
+    .action-toast {
+      font-size: 0.78rem;
+      color: #f3e4c6;
+      background: rgba(0, 0, 0, 0.74);
+      padding: 3px 12px;
+      border-radius: 6px;
+      text-align: center;
+      max-width: 420px;
+    }
+
+    .game-top-right {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      pointer-events: auto;
+    }
+
+    .shell-pill {
+      background: rgba(14, 11, 10, 0.88);
+      border: 1px solid var(--border-rust);
+      border-radius: 8px;
+      padding: 5px 10px;
+      font-size: 0.76rem;
+      color: var(--text-dim);
+    }
+
+    .shell-pill strong {
+      color: #fff;
+      margin-left: 4px;
+    }
+
+    /* COMPACT THIN OPPOSITE-SIDE HEALTH BARS */
+    .side-hp-bar {
+      position: absolute;
+      top: 50%;
+      transform: translateY(-50%);
+      z-index: 25;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      padding: 10px 7px;
+      background: rgba(10, 9, 9, 0.82);
+      border: 1px solid #352925;
+      border-radius: 10px;
+      width: 48px;
+    }
+
+    .side-hp-bar.left {
+      left: 12px;
+    }
+
+    .side-hp-bar.right {
+      right: 12px;
+    }
+
+    .side-hp-label {
+      font-size: 0.62rem;
+      letter-spacing: 1px;
+      color: var(--text-dim);
+      font-weight: bold;
+    }
+
+    .side-hp-blocks {
+      display: flex;
+      flex-direction: column-reverse;
+      gap: 4px;
+      align-items: center;
+    }
+
+    .hp-seg {
+      width: 10px;
+      height: 18px;
+      border-radius: 3px;
+      background: #231c1a;
+      border: 1px solid #473934;
+      transition: all 0.25s ease;
+    }
+
+    .hp-seg.player-on {
+      background: linear-gradient(180deg, #5ef070, #1f7a2c);
+      border-color: #93ff9f;
+      box-shadow: 0 0 8px rgba(74, 217, 91, 0.55);
+    }
+
+    .hp-seg.dealer-on {
+      background: linear-gradient(180deg, #f23c3c, #8c1212);
+      border-color: #ff7070;
+      box-shadow: 0 0 8px rgba(242, 60, 60, 0.55);
+    }
+
+    .side-hp-num {
+      font-size: 0.68rem;
+      font-weight: bold;
+      color: var(--text-main);
+    }
+
+    .side-status-icons {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      align-items: center;
+      font-size: 0.72rem;
+    }
+
+    /* ================= 3D PERSPECTIVE TABLE SCENE ================= */
+    .table-scene {
+      position: relative;
+      flex: 1;
+      width: 100%;
+      max-width: 920px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-end;
+      perspective: 760px;
+      margin: 4px 56px;
+      min-height: 0;
+    }
+
+    /* Bàn gỗ 3D phối cảnh */
+    .table-surface-3d {
+      position: absolute;
+      bottom: 8px;
+      left: 50%;
+      width: 96%;
+      height: 68%;
+      transform: translateX(-50%) rotateX(46deg);
+      transform-origin: center bottom;
+      background:
+        radial-gradient(ellipse at 50% 35%, rgba(92, 62, 42, 0.72) 0%, rgba(36, 24, 17, 0.96) 65%, rgba(16, 11, 8, 1) 100%);
+      border: 4px solid #3c291d;
+      border-bottom: 14px solid #1e140e;
+      border-radius: 18px;
+      box-shadow:
+        0 26px 50px rgba(0, 0, 0, 0.95),
+        inset 0 0 48px rgba(0, 0, 0, 0.85);
+      z-index: 2;
+    }
+
+    /* Dealer ngồi sát mép xa của bàn */
+    .dealer-seat {
+      position: relative;
+      z-index: 6;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      margin-bottom: -18px;
+    }
+
+    .dealer-target {
+      position: relative;
+      background: transparent;
+      border: none;
+      cursor: crosshair;
+      padding: 6px 18px 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      transition: transform 0.2s ease, filter 0.2s ease;
+      animation: dealer-breathe 3.6s ease-in-out infinite;
+    }
+
+    .dealer-target:disabled {
+      cursor: default;
+    }
+
+    .dealer-target:not(:disabled):hover {
+      transform: scale(1.05);
+      filter: drop-shadow(0 0 18px rgba(255, 42, 42, 0.65));
+    }
+
+    .dealer-target:not(:disabled):hover .dealer-reticle {
+      opacity: 1;
+      transform: translate(-50%, -50%) scale(1);
+    }
+
+    .dealer-reticle {
+      position: absolute;
+      top: 46%;
+      left: 50%;
+      width: 82px;
+      height: 82px;
+      border: 2px solid rgba(255, 50, 50, 0.85);
+      border-radius: 50%;
+      transform: translate(-50%, -50%) scale(1.25);
+      opacity: 0;
+      pointer-events: none;
+      transition: all 0.18s ease;
+      box-shadow: 0 0 14px rgba(255, 42, 42, 0.5);
+    }
+
+    .dealer-head {
+      width: 64px;
+      height: 70px;
+      background: radial-gradient(circle at 50% 35%, #241f1e, #080707 82%);
+      border: 1px solid #382d29;
+      border-radius: 34px 34px 26px 26px;
+      position: relative;
+      z-index: 3;
+      box-shadow: 0 6px 20px rgba(0, 0, 0, 0.9);
+    }
+
+    .dealer-eyes {
+      position: absolute;
+      top: 25px;
+      left: 0;
+      right: 0;
+      display: flex;
+      justify-content: center;
+      gap: 16px;
+    }
+
+    .eye {
+      width: 9px;
+      height: 5px;
+      background: #ece3d7;
+      border-radius: 50%;
+      box-shadow: 0 0 10px #fff, 0 0 18px rgba(255, 255, 255, 0.65);
+      transition: all 0.2s ease;
+    }
+
+    .dealer-target.aggressive .eye {
+      background: var(--blood-bright);
+      box-shadow: 0 0 14px var(--blood-bright);
+    }
+
+    .dealer-target.hit {
+      animation: dealer-hit 0.45s ease;
+      filter: brightness(2) saturate(2);
+    }
+
+    .dealer-grin {
+      position: absolute;
+      bottom: 13px;
+      left: 50%;
+      transform: translateX(-50%);
+      width: 32px;
+      height: 9px;
+      border-bottom: 2px solid #96897d;
+      border-radius: 0 0 18px 18px;
+      opacity: 0.78;
+    }
+
+    .dealer-torso {
+      width: 148px;
+      height: 52px;
+      background: linear-gradient(180deg, #161211, #080606);
+      border-top: 1px solid #332824;
+      border-radius: 46px 46px 6px 6px;
+      margin-top: -10px;
+      position: relative;
+      z-index: 2;
+      box-shadow: 0 12px 24px rgba(0, 0, 0, 0.9);
+    }
+
+    /* Hai bàn tay Dealer đặt bám lên mặt bàn */
+    .dealer-hands {
+      display: flex;
+      justify-content: space-between;
+      width: 196px;
+      margin-top: -12px;
+      z-index: 4;
+      pointer-events: none;
+    }
+
+    .dealer-hand {
+      width: 32px;
+      height: 16px;
+      background: radial-gradient(circle at 50% 40%, #2b2421, #0e0b0a);
+      border: 1px solid #3c312c;
+      border-radius: 12px 12px 8px 8px;
+      box-shadow: 0 6px 10px rgba(0, 0, 0, 0.9);
+    }
+
+    /* Các tầng vật thể trên bàn (Far -> Mid -> Near với tỉ lệ phối cảnh) */
+    .table-objects-layer {
+      position: relative;
+      z-index: 10;
+      width: 88%;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 0 22px;
+    }
+
+    /* Đồ của Dealer (ở xa -> nhỏ hơn) */
+    .dealer-table-items {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      min-height: 40px;
+      transform: scale(0.84);
+      transform-origin: center top;
+    }
+
+    .dealer-item-chip {
+      width: 44px;
+      height: 44px;
+      background: rgba(20, 16, 14, 0.92);
+      border: 1px solid #4c3b34;
+      border-radius: 8px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+      box-shadow: 0 8px 12px rgba(0, 0, 0, 0.85);
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+
+    .dealer-item-chip svg {
+      width: 26px;
+      height: 26px;
+    }
+
+    .dealer-item-chip.infected {
+      border-color: #ff2a2a;
+      box-shadow: 0 0 12px rgba(255, 42, 42, 0.65), 0 8px 12px rgba(0, 0, 0, 0.85);
+    }
+
+    .dealer-item-chip.highlight-use {
+      border-color: var(--amber);
+      transform: scale(1.22);
+    }
+
+    /* Khu vực Shotgun ở giữa bàn */
+    .shotgun-stage {
+      position: relative;
+      height: 92px;
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .shotgun {
+      position: relative;
+      display: flex;
+      align-items: center;
+      transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
+      filter: drop-shadow(0 16px 14px rgba(0, 0, 0, 0.92));
+    }
+
+    .sg-stock {
+      width: 68px;
+      height: 24px;
+      background: linear-gradient(180deg, #56341f, #2a170c);
+      border: 1px solid #140b06;
+      border-radius: 4px 2px 2px 10px;
+      transform: skewY(-6deg);
+    }
+
+    .sg-receiver {
+      width: 72px;
+      height: 26px;
+      background: linear-gradient(180deg, #4f5255, #232426);
+      border: 1px solid #121314;
+      position: relative;
+      margin-left: -4px;
+    }
+
+    .sg-ejection-port {
+      position: absolute;
+      top: 5px;
+      right: 12px;
+      width: 24px;
+      height: 8px;
+      background: #0d0d0e;
+      border: 1px solid #595c5e;
+    }
+
+    .sg-pump {
+      width: 54px;
+      height: 18px;
+      background: repeating-linear-gradient(90deg, #3c2314 0 5px, #241309 5px 8px);
+      border: 1px solid #140b06;
+      position: absolute;
+      left: 148px;
+      top: 12px;
+      z-index: 3;
+      transition: transform 0.14s ease;
+    }
+
+    .shotgun.rack .sg-pump {
+      transform: translateX(-18px);
+    }
+
+    .sg-barrel {
+      width: 144px;
+      height: 13px;
+      background: linear-gradient(180deg, #61666b, #27292b);
+      border: 1px solid #111;
+      margin-top: -8px;
+      transition: width 0.28s ease;
+    }
+
+    .shotgun.sawed .sg-barrel {
+      width: 78px;
+      border-right: 3px solid var(--amber);
+    }
+
+    .sg-muzzle-flash {
+      position: absolute;
+      right: -46px;
+      top: -22px;
+      width: 60px;
+      height: 60px;
+      border-radius: 50%;
+      background: radial-gradient(circle, #fff 0%, #ffb733 35%, rgba(255, 60, 0, 0) 72%);
+      opacity: 0;
+      transform: scale(0.4);
+      pointer-events: none;
+    }
+
+    .sg-muzzle-flash.fire {
+      animation: muzzle-burst 0.18s ease-out;
+    }
+
+    .shotgun.aim-dealer {
+      transform: rotate(-74deg) scale(1.06);
+    }
+
+    .shotgun.aim-player {
+      transform: rotate(96deg) scale(1.1);
+    }
+
+    .shotgun.recoil-dealer {
+      transform: rotate(-74deg) translateX(-28px) scale(1.06);
+    }
+
+    .shotgun.recoil-player {
+      transform: rotate(96deg) translateX(-28px) scale(1.1);
+    }
+
+    /* Nút tự bắn gọn dưới súng */
+    .btn-shoot-self {
+      background: rgba(24, 17, 15, 0.9);
+      color: var(--amber);
+      border: 1px solid #6b4e22;
+      border-radius: 8px;
+      padding: 6px 18px;
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      font-weight: bold;
+      letter-spacing: 2px;
+      cursor: pointer;
+      box-shadow: 0 6px 16px rgba(0, 0, 0, 0.75);
+      transition: all 0.16s ease;
+    }
+
+    .btn-shoot-self:hover:not(:disabled) {
+      background: rgba(217, 155, 38, 0.22);
+      border-color: var(--amber);
+      color: #fff;
+      transform: translateY(-1px);
+    }
+
+    .btn-shoot-self:disabled {
+      opacity: 0.32;
+      cursor: not-allowed;
+    }
+
+    /* Đồ của Người chơi (gần camera -> lớn hơn) */
+    .player-table-items {
+      display: flex;
+      justify-content: center;
+      flex-wrap: wrap;
+      gap: 12px;
+      min-height: 66px;
+      transform: scale(1.04);
+      transform-origin: center bottom;
+    }
+
+    .player-item-btn {
+      width: 66px;
+      height: 66px;
+      background: linear-gradient(180deg, #251d1a, #130f0e);
+      border: 2px solid #5a463d;
+      border-radius: 10px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 3px;
+      cursor: pointer;
+      position: relative;
+      color: var(--text-main);
+      font-family: var(--font-mono);
+      box-shadow: 0 12px 18px rgba(0, 0, 0, 0.9);
+      transition: all 0.16s ease;
+    }
+
+    .player-item-btn svg {
+      width: 30px;
+      height: 30px;
+    }
+
+    .player-item-btn span {
+      font-size: 0.58rem;
+      font-weight: bold;
+      max-width: 60px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .player-item-btn:hover:not(:disabled) {
+      border-color: var(--amber);
+      transform: translateY(-5px) scale(1.06);
+      box-shadow: 0 16px 22px rgba(0, 0, 0, 0.95), 0 0 14px rgba(217, 155, 38, 0.35);
+    }
+
+    .player-item-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .player-item-btn.infected {
+      border-color: #ff2a2a;
+      box-shadow: 0 0 14px rgba(255, 42, 42, 0.7), 0 12px 18px rgba(0, 0, 0, 0.9);
+    }
+
+    .player-item-btn.root-item {
+      border-color: #4ad95b;
+      background: linear-gradient(180deg, #102a14, #08150a);
+      box-shadow: 0 0 16px rgba(74, 217, 91, 0.55), 0 12px 18px rgba(0, 0, 0, 0.9);
+    }
+
+    /* Tooltip hiển thị chức năng vật phẩm ngay trong ván đấu */
+    .item-tooltip {
+      position: absolute;
+      z-index: 42;
+      pointer-events: none;
+      max-width: 310px;
+      background: rgba(12, 10, 10, 0.96);
+      border: 2px solid var(--amber);
+      border-radius: 10px;
+      padding: 10px 13px;
+      box-shadow: 0 10px 28px rgba(0, 0, 0, 0.92), 0 0 14px rgba(217, 155, 38, 0.25);
+      transform: translate(-50%, -100%);
+      transition: opacity 0.12s ease;
+    }
+
+    .item-tooltip-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 5px;
+      border-bottom: 1px solid #352924;
+      padding-bottom: 5px;
+    }
+
+    .item-tooltip-icon {
+      width: 22px;
+      height: 22px;
+      flex-shrink: 0;
+      color: var(--amber);
+    }
+
+    .item-tooltip-icon svg {
+      width: 22px;
+      height: 22px;
+    }
+
+    .item-tooltip-name {
+      font-size: 0.84rem;
+      font-weight: bold;
+      color: var(--amber);
+      letter-spacing: 1px;
+    }
+
+    .item-tooltip-name.root-name {
+      color: var(--crt-green);
+    }
+
+    .item-tooltip-virus {
+      margin-left: auto;
+      font-size: 0.66rem;
+      font-weight: bold;
+      color: #ff4d4d;
+      background: rgba(255, 42, 42, 0.16);
+      border: 1px solid #ff4d4d;
+      border-radius: 4px;
+      padding: 1px 5px;
+    }
+
+    .item-tooltip-desc {
+      font-size: 0.75rem;
+      line-height: 1.45;
+      color: var(--text-main);
+    }
+
+    /* ================= OVERLAYS TRONG TRẬN ================= */
+    .chamber-preview {
+      position: absolute;
+      inset: 0;
+      z-index: 35;
+      background: rgba(6, 5, 5, 0.9);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 16px;
+    }
+
+    .preview-title {
+      font-size: 1rem;
+      font-weight: bold;
+      letter-spacing: 3px;
+      color: var(--amber);
+    }
+
+    .preview-shells {
+      display: flex;
+      gap: 12px;
+      flex-wrap: wrap;
+      justify-content: center;
+      padding: 12px 20px;
+    }
+
+    .shell-icon {
+      width: 26px;
+      height: 58px;
+      border-radius: 5px 5px 2px 2px;
+      position: relative;
+      border: 1px solid rgba(255, 255, 255, 0.25);
+      box-shadow: 0 6px 14px rgba(0, 0, 0, 0.85);
+    }
+
+    .shell-icon::after {
+      content: "";
+      position: absolute;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      height: 15px;
+      background: linear-gradient(180deg, #c9a14a, #7d5f1e);
+    }
+
+    .shell-icon.live {
+      background: linear-gradient(180deg, #e02828, #7a1010);
+    }
+
+    .shell-icon.blank {
+      background: linear-gradient(180deg, #3f8ec2, #1e4661);
+    }
+
+    .magnifier-reveal {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 38;
+      background: rgba(8, 8, 9, 0.95);
+      border: 2px solid var(--amber);
+      border-radius: 12px;
+      padding: 14px 22px;
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      box-shadow: 0 12px 34px rgba(0, 0, 0, 0.95);
+    }
+
+    .mag-text {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .mag-label {
+      font-size: 0.72rem;
+      color: var(--text-dim);
+      letter-spacing: 1.5px;
+    }
+
+    .mag-value {
+      font-size: 1.05rem;
+      font-weight: bold;
+      letter-spacing: 1.5px;
+    }
+
+    .mag-value.live {
+      color: var(--blood-bright);
+    }
+
+    .mag-value.blank {
+      color: var(--blank-bright);
+    }
+
+    /* Bảng chọn Hijack / Root Access */
+    .in-game-picker {
+      position: absolute;
+      inset: 0;
+      z-index: 45;
+      background: rgba(6, 5, 6, 0.86);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 16px;
+    }
+
+    .picker-box {
+      width: 100%;
+      max-width: 520px;
+      background: #13100f;
+      border: 2px solid var(--amber);
+      border-radius: 12px;
+      padding: 20px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      box-shadow: 0 16px 40px rgba(0, 0, 0, 0.95);
+    }
+
+    .picker-box h3 {
+      font-size: 0.92rem;
+      letter-spacing: 1.5px;
+      color: var(--amber);
+      text-align: center;
+    }
+
+    .picker-grid {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 10px;
+      width: 100%;
+    }
+
+    .picker-choice-btn {
+      min-width: 86px;
+      background: #1e1816;
+      color: var(--text-main);
+      border: 2px solid #59463e;
+      border-radius: 10px;
+      padding: 10px 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+      cursor: pointer;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: bold;
+      transition: all 0.14s ease;
+    }
+
+    .picker-choice-btn:hover {
+      border-color: var(--crt-green);
+      background: #27201d;
+      transform: translateY(-2px);
+    }
+
+    .picker-choice-btn svg {
+      width: 28px;
+      height: 28px;
+    }
+
+    /* Hoạt ảnh Root Access */
+    #root-access-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 60;
+      background: rgba(2, 12, 4, 0.95);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+    }
+
+    .root-terminal {
+      width: 100%;
+      max-width: 560px;
+      border: 2px solid var(--crt-green);
+      border-radius: 10px;
+      background: #030d05;
+      color: var(--crt-green);
+      padding: 22px;
+      font-size: 0.95rem;
+      line-height: 1.8;
+      box-shadow: 0 0 36px rgba(74, 217, 91, 0.45);
+    }
+
+    /* Chuyển Stage */
+    #stage-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 50;
+      background: rgba(5, 4, 4, 0.94);
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+    }
+
+    .stage-big-title {
+      font-size: 2.8rem;
+      letter-spacing: 8px;
+      color: var(--amber);
+      text-shadow: 0 0 22px rgba(217, 155, 38, 0.55);
+    }
+
+    .stage-big-sub {
+      font-size: 1rem;
+      letter-spacing: 3px;
+      color: var(--text-dim);
+    }
+
+    /* ================= END SCREEN ================= */
+    #end-screen {
+      align-items: center;
+      justify-content: center;
+      background: rgba(5, 4, 4, 0.94);
+      z-index: 65;
+      padding: 20px;
+    }
+
+    .end-box {
+      width: 100%;
+      max-width: 460px;
+      background: #100d0c;
+      border: 2px solid var(--blood);
+      border-radius: 14px;
+      padding: 34px 26px;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+      box-shadow: 0 0 50px rgba(181, 26, 26, 0.35);
+    }
+
+    .end-box.victory {
+      border-color: var(--crt-green);
+      box-shadow: 0 0 50px rgba(74, 217, 91, 0.28);
+    }
+
+    .end-title {
+      font-size: 2.2rem;
+      letter-spacing: 5px;
+    }
+
+    .end-box.victory .end-title {
+      color: var(--crt-green);
+    }
+
+    .end-box.defeat .end-title {
+      color: var(--blood-bright);
+    }
+
+    .end-subtitle {
+      font-size: 0.88rem;
+      color: var(--text-dim);
+      line-height: 1.5;
+    }
+
+    .end-actions {
+      display: flex;
+      gap: 12px;
+      justify-content: center;
+      margin-top: 6px;
+    }
+
+    .btn-end {
+      background: var(--blood);
+      color: #fff;
+      border: 2px solid var(--blood-bright);
+      border-radius: 8px;
+      padding: 11px 24px;
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+      font-weight: bold;
+      letter-spacing: 2px;
+      cursor: pointer;
+    }
+
+    .btn-end.secondary {
+      background: transparent;
+      border-color: var(--border-rust);
+      color: var(--text-main);
+    }
+
+    .btn-end.secondary:hover {
+      border-color: var(--amber);
+      color: var(--amber);
+    }
+
+    /* ================= ANIMATIONS ================= */
+    #game-viewport.shake-heavy {
+      animation: shake-heavy 0.42s cubic-bezier(0.36, 0.07, 0.19, 0.97);
+    }
+
+    #game-viewport.shake-light {
+      animation: shake-light 0.22s ease;
+    }
+
+    @keyframes shake-heavy {
+      0%, 100% { transform: translate(0, 0); }
+      15% { transform: translate(-10px, 7px); }
+      35% { transform: translate(10px, -7px); }
+      55% { transform: translate(-7px, -4px); }
+      75% { transform: translate(6px, 5px); }
+    }
+
+    @keyframes shake-light {
+      0%, 100% { transform: translate(0, 0); }
+      35% { transform: translate(-3px, 2px); }
+      70% { transform: translate(3px, -2px); }
+    }
+
+    @keyframes dealer-breathe {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-3px); }
+    }
+
+    @keyframes dealer-hit {
+      0%, 100% { transform: translateX(0); }
+      25% { transform: translateX(-14px) rotate(-5deg); }
+      60% { transform: translateX(10px) rotate(4deg); }
+    }
+
+    @keyframes muzzle-burst {
+      0% { opacity: 1; transform: scale(0.5); }
+      45% { opacity: 1; transform: scale(1.65); }
+      100% { opacity: 0; transform: scale(2.1); }
+    }
+
+    @keyframes vhs-flicker {
+      0% { opacity: 0.52; }
+      50% { opacity: 0.58; }
+      100% { opacity: 0.53; }
+    }
+
+    @keyframes heartbeat-vignette {
+      0%, 100% { box-shadow: inset 0 0 100px rgba(181, 26, 26, 0.48); }
+      50% { box-shadow: inset 0 0 155px rgba(215, 20, 20, 0.85); }
+    }
+
+    @media (max-width: 720px) {
+      #menu-screen {
+        justify-content: center;
+        padding: 24px;
+      }
+      .menu-right-stack {
+        align-items: center;
+        text-align: center;
+      }
+      .side-hp-bar {
+        width: 40px;
+        padding: 8px 4px;
+      }
+      .table-scene {
+        margin: 4px 44px;
+      }
+      .player-item-btn {
+        width: 56px;
+        height: 56px;
+      }
+      .loadout-slots {
+        grid-template-columns: repeat(3, 1fr);
+      }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-viewport">
+    <!-- Canvas 2D hiệu ứng nền, ánh sáng, máu, vỏ đạn -->
+    <canvas id="fx-canvas"></canvas>
+    <div class="vhs-overlay"></div>
+    <div class="vignette-overlay" id="vignette-overlay"></div>
+    <div class="damage-flash" id="damage-flash"></div>
+
+    <!-- ================= 1. MAIN MENU ================= -->
+    <section id="menu-screen" class="screen active">
+      <div class="menu-right-stack">
+        <h1 class="game-title">CHAMBER // 12</h1>
+        <button type="button" id="btn-start" class="btn-play-right">CHƠI</button>
+      </div>
+    </section>
+
+    <!-- ================= 2. 3D LOBBY ================= -->
+    <section id="lobby-screen" class="screen">
+      <div id="lobby-canvas-wrap"></div>
+
+      <div class="lobby-hud-top">
+        <div class="lobby-badge">PHÒNG CHỜ // LOBBY</div>
+        <button type="button" id="btn-lobby-menu" class="lobby-badge" style="cursor:pointer;">MENU</button>
+      </div>
+
+      <div class="lobby-hint">Giữ Chuột Phải + Kéo để nhìn quanh • Chuột Trái để tương tác</div>
+      <div class="lobby-hover-label hidden" id="lobby-hover-label"></div>
+      <div class="radio-toast hidden" id="radio-toast"></div>
+
+      <!-- Modal Quầy Bar -->
+      <div class="toon-modal-backdrop hidden" id="bar-modal">
+        <div class="toon-modal small">
+          <div class="toon-modal-header">
+            <span class="toon-modal-title">🍸 QUẦY BAR</span>
+            <button type="button" class="toon-close-btn" data-close-modal="bar-modal">×</button>
+          </div>
+          <div class="bar-modal-body">
+            <div class="bar-question">Bạn đã sẵn sàng?</div>
+            <div class="bar-loadout-preview" id="bar-loadout-preview"></div>
+            <div class="bar-actions">
+              <button type="button" id="btn-confirm-match" class="toon-btn">SẴN SÀNG!</button>
+              <button type="button" class="toon-btn cancel" data-close-modal="bar-modal">CHƯA</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal Máy Tính (Loadout 5 ô cố định + Kho vật phẩm cuộn) -->
+      <div class="toon-modal-backdrop hidden" id="computer-modal">
+        <div class="toon-modal">
+          <div class="toon-modal-header">
+            <span class="toon-modal-title">🖥️ MÁY TÍNH // CHỌN TRANG BỊ</span>
+            <button type="button" class="toon-close-btn" data-close-modal="computer-modal">×</button>
+          </div>
+          <div class="computer-body">
+            <div class="loadout-fixed-top">
+              <div class="loadout-section-label">TRANG BỊ MANG VÀO TRẬN (TỐI ĐA 5 Ô — NHẤN ĐỂ GỠ)</div>
+              <div class="loadout-slots" id="loadout-slots"></div>
+            </div>
+            <div class="loadout-scroll-bottom">
+              <div class="loadout-section-label">KHO VẬT PHẨM (CLICK HOẶC KÉO THẢ LÊN TRÊN)</div>
+              <div class="loadout-pool-grid" id="loadout-pool"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal Tủ Sách (Codex) -->
+      <div class="toon-modal-backdrop hidden" id="codex-modal">
+        <div class="toon-modal">
+          <div class="toon-modal-header">
+            <span class="toon-modal-title">📚 CẨM NANG VẬT PHẨM</span>
+            <button type="button" class="toon-close-btn" data-close-modal="codex-modal">×</button>
+          </div>
+          <div class="codex-body">
+            <button type="button" id="btn-codex-prev" class="codex-arrow">◀</button>
+            <div class="codex-page">
+              <div class="codex-icon-wrap" id="codex-icon"></div>
+              <div class="codex-item-name" id="codex-name">Inspect</div>
+              <table class="codex-table">
+                <tr><td id="codex-desc"></td></tr>
+                <tr><td id="codex-real"></td></tr>
+              </table>
+              <div class="codex-page-num" id="codex-page-num">1 / 21</div>
+            </div>
+            <button type="button" id="btn-codex-next" class="codex-arrow">▶</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 3. MAIN GAME SCREEN ================= -->
+    <section id="game-screen" class="screen">
+      <!-- Top HUD -->
+      <div class="game-top-bar">
+        <div class="stage-pill" id="stage-indicator">STAGE 1 / 3</div>
+        <div class="turn-toast-wrap">
+          <div class="turn-banner" id="turn-banner">LƯỢT CỦA BẠN</div>
+          <div class="action-toast" id="action-toast">ĐANG CHUẨN BỊ...</div>
+        </div>
+        <div class="game-top-right">
+          <div class="shell-pill">ĐẠN:<strong id="shells-remaining-num">0</strong></div>
+          <button type="button" id="btn-game-mute" class="mini-hud-btn" title="Âm thanh">🔊</button>
+          <button type="button" id="btn-game-menu" class="mini-hud-btn">MENU</button>
+        </div>
+      </div>
+
+      <!-- Thanh HP Người chơi (Bên trái) -->
+      <div class="side-hp-bar left">
+        <span class="side-hp-label">YOU</span>
+        <div class="side-hp-blocks" id="player-hp-blocks"></div>
+        <span class="side-hp-num" id="player-hp-text">3/3</span>
+        <div class="side-status-icons" id="player-status"></div>
+      </div>
+
+      <!-- Thanh HP Dealer (Bên phải) -->
+      <div class="side-hp-bar right">
+        <span class="side-hp-label">DLR</span>
+        <div class="side-hp-blocks" id="dealer-hp-blocks"></div>
+        <span class="side-hp-num" id="dealer-hp-text">3/3</span>
+        <div class="side-status-icons" id="dealer-status"></div>
+      </div>
+
+      <!-- Bàn đấu 3D phối cảnh -->
+      <div class="table-scene">
+        <div class="table-surface-3d"></div>
+
+        <!-- Dealer ngồi sát mép xa bàn, click trực tiếp để bắn -->
+        <div class="dealer-seat">
+          <button type="button" id="dealer-target" class="dealer-target" title="Nhấn để bắn The Dealer">
+            <div class="dealer-reticle"></div>
+            <div class="dealer-head">
+              <div class="dealer-eyes">
+                <span class="eye"></span>
+                <span class="eye"></span>
+              </div>
+              <div class="dealer-grin"></div>
+            </div>
+            <div class="dealer-torso"></div>
+            <div class="dealer-hands">
+              <span class="dealer-hand"></span>
+              <span class="dealer-hand"></span>
+            </div>
+          </button>
+        </div>
+
+        <!-- Tầng vật thể trên bàn: Đồ Dealer (xa) -> Shotgun (giữa) -> Đồ Bạn (gần) -->
+        <div class="table-objects-layer">
+          <div class="dealer-table-items" id="dealer-items"></div>
+
+          <div class="shotgun-stage">
+            <div class="shotgun" id="shotgun">
+              <div class="sg-stock"></div>
+              <div class="sg-receiver"><div class="sg-ejection-port"></div></div>
+              <div class="sg-pump"></div>
+              <div class="sg-barrel"></div>
+              <div class="sg-muzzle-flash" id="sg-muzzle-flash"></div>
+            </div>
+          </div>
+
+          <button type="button" id="btn-shoot-self" class="btn-shoot-self">TỰ BẮN</button>
+
+          <div class="player-table-items" id="player-items"></div>
+        </div>
+      </div>
+
+      <!-- Xem trước băng đạn đầu vòng -->
+      <div class="chamber-preview hidden" id="chamber-preview">
+        <div class="preview-title" id="preview-title">ĐANG NẠP ĐẠN</div>
+        <div class="preview-shells" id="preview-shells"></div>
+      </div>
+
+      <!-- Hiển thị soi đạn (Inspect) -->
+      <div class="magnifier-reveal hidden" id="magnifier-reveal">
+            <div class="shell-icon" id="mag-shell-icon"></div>
+            <div class="mag-text">
+              <span class="mag-label">VIÊN ĐẠN HIỆN TẠI</span>
+              <span class="mag-value" id="mag-value">ĐẠN THẬT</span>
+            </div>
+          </div>
+
+          <!-- Bảng hiển thị chức năng vật phẩm trong ván đấu -->
+          <div class="item-tooltip hidden" id="item-tooltip">
+            <div class="item-tooltip-head">
+              <div class="item-tooltip-icon" id="item-tooltip-icon"></div>
+              <span class="item-tooltip-name" id="item-tooltip-name"></span>
+              <span class="item-tooltip-virus hidden" id="item-tooltip-virus">☣️ VIRUS</span>
+            </div>
+            <div class="item-tooltip-desc" id="item-tooltip-desc"></div>
+          </div>
+
+          <!-- Bảng chọn vật phẩm cướp (Hijack) hoặc chọn đạn (Root Access) -->
+          <div class="in-game-picker hidden" id="in-game-picker">
+            <div class="picker-box">
+              <h3 id="picker-title">CHỌN MỤC TIÊU</h3>
+              <div class="picker-grid" id="picker-grid"></div>
+              <button type="button" id="picker-cancel" class="mini-hud-btn">Hủy</button>
+            </div>
+          </div>
+
+          <!-- Hoạt ảnh Root Access -->
+          <div id="root-access-overlay" class="hidden">
+            <div class="root-terminal" id="root-terminal"></div>
+          </div>
+
+          <!-- Chuyển Stage -->
+          <div id="stage-overlay" class="hidden">
+            <div class="stage-big-title" id="stage-big-title">STAGE 1</div>
+            <div class="stage-big-sub" id="stage-big-sub">HP: 3 vs 3</div>
+          </div>
+        </section>
+
+        <!-- ================= 4. MÀN HÌNH KẾT THÚC ================= -->
+        <section id="end-screen" class="screen">
+          <div class="end-box" id="end-box">
+            <h1 id="end-title" class="end-title">YOU SURVIVED</h1>
+            <p id="end-subtitle" class="end-subtitle">Dealer đã bị đánh bại.</p>
+            <div class="end-actions">
+              <button type="button" id="btn-restart" class="btn-end">CHƠI LẠI</button>
+              <button type="button" id="btn-end-menu" class="btn-end secondary">MENU</button>
+            </div>
+          </div>
+        </section>
+  </div>
+
+  <script>
+    /* ========================================================================
+       1. DANH SÁCH 21 VẬT PHẨM IT (20 CHỌN ĐƯỢC + ROOT ACCESS BÍ MẬT 1%)
+       ======================================================================== */
+    const ITEM_DEFS = {
+      inspect: {
+        id: 'inspect',
+        name: 'Inspect',
+        desc: 'Kiểm tra viên đạn hiện tại trong nòng là đạn thật hay đạn giả.',
+        real: 'Công cụ kiểm tra mã nguồn và trạng thái phần tử trực tiếp trên trình duyệt/hệ thống.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="14" cy="14" r="8"/><line x1="20" y1="20" x2="28" y2="28"/><circle cx="14" cy="14" r="3" fill="currentColor"/></svg>'
+      },
+      overclock: {
+        id: 'overclock',
+        name: 'Overclock',
+        desc: 'Ép xung vũ khí, tăng gấp đôi sát thương cho phát bắn tiếp theo.',
+        real: 'Kỹ thuật đẩy xung nhịp CPU/GPU vượt mức mặc định để tăng hiệu năng tức thời.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><polygon points="18,3 7,18 15,18 13,29 25,14 17,14" fill="rgba(255,190,60,0.35)"/></svg>'
+      },
+      hotfix: {
+        id: 'hotfix',
+        name: 'Hotfix',
+        desc: 'Vá lỗi hệ thống, hồi ngay +1 HP (không vượt quá HP tối đa).',
+        real: 'Bản vá khẩn cấp được tung ra ngay lập tức để khắc phục lỗi nghiêm trọng đang chạy.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="6" y="6" width="20" height="20" rx="4"/><line x1="16" y1="11" x2="16" y2="21"/><line x1="11" y1="16" x2="21" y2="16"/></svg>'
+      },
+      flush: {
+        id: 'flush',
+        name: 'Flush',
+        desc: 'Xả bộ nhớ đệm, đẩy viên đạn hiện tại ra khỏi nòng mà không bắn.',
+        real: 'Lệnh xóa sạch dữ liệu đang nằm trong bộ đệm (buffer/cache) để giải phóng hàng đợi.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 16h18"/><polyline points="17,10 23,16 17,22"/><line x1="27" y1="8" x2="27" y2="24"/></svg>'
+      },
+      deadlock: {
+        id: 'deadlock',
+        name: 'Deadlock',
+        desc: 'Làm treo hệ thống đối thủ, buộc đối thủ mất lượt kế tiếp.',
+        real: 'Tình trạng các tiến trình khóa lẫn nhau khiến hệ thống bị đứng và không thể tiếp tục.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="7" y="14" width="18" height="13" rx="3"/><path d="M11 14V10a5 5 0 0 1 10 0v4"/><circle cx="16" cy="20" r="2" fill="currentColor"/></svg>'
+      },
+      bitflip: {
+        id: 'bitflip',
+        name: 'Bit-Flip',
+        desc: 'Đảo trạng thái viên đạn hiện tại (đạn thật thành giả và ngược lại).',
+        real: 'Hiện tượng một bit dữ liệu bị lật trạng thái từ 0 sang 1 hoặc 1 sang 0 trong bộ nhớ.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M7 11h16l-4-4"/><path d="M25 21H9l4 4"/></svg>'
+      },
+      hijack: {
+        id: 'hijack',
+        name: 'Hijack',
+        desc: 'Mở danh sách vật phẩm đối thủ đang có và cướp 1 món về thành của mình (vô hiệu hóa Virus nếu có).',
+        real: 'Hành vi chiếm đoạt phiên làm việc hoặc quyền kiểm soát tài nguyên của người dùng khác.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 22c0-6 4-10 10-10s10 4 10 10"/><path d="M16 12V5"/><polyline points="12,8 16,4 20,8"/></svg>'
+      },
+      backdoor: {
+        id: 'backdoor',
+        name: 'Backdoor',
+        desc: 'Đọc log ẩn, tiết lộ vị trí và loại của một viên đạn ngẫu nhiên trong băng đạn.',
+        real: 'Cửa hậu bí mật cho phép truy cập sâu vào bên trong hệ thống mà bỏ qua bước xác thực.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="7" y="4" width="18" height="24" rx="2"/><circle cx="20" cy="16" r="1.8" fill="currentColor"/><path d="M12 16h4"/></svg>'
+      },
+      firewall: {
+        id: 'firewall',
+        name: 'Firewall',
+        desc: 'Tạo lớp khiên chặn hoàn toàn 1 phát bắn đạn thật tiếp theo (tự hủy sau khi chặn hoặc hết lượt).',
+        real: 'Tường lửa kiểm soát và ngăn chặn các lưu lượng độc hại xâm nhập vào mạng hoặc thiết bị.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M16 4l10 4v8c0 6-4.5 10-10 12-5.5-2-10-6-10-12V8l10-4z" fill="rgba(93,178,232,0.28)"/></svg>'
+      },
+      shuffle: {
+        id: 'shuffle',
+        name: 'Shuffle',
+        desc: 'Xáo trộn lại toàn bộ thứ tự các viên đạn còn lại trong băng đạn.',
+        real: 'Thuật toán hoán vị ngẫu nhiên thứ tự phần tử trong mảng dữ liệu để chống dự đoán.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 10h6l10 12h8"/><path d="M4 22h6l10-12h8"/><polyline points="24,7 28,10 24,13"/><polyline points="24,19 28,22 24,25"/></svg>'
+      },
+      backup: {
+        id: 'backup',
+        name: 'Backup',
+        desc: 'Lưu lượng máu hiện tại; nếu bị bắn trúng ở lượt sau, tự động khôi phục lại lượng máu cũ.',
+        real: 'Sao lưu trạng thái dữ liệu để phục hồi hệ thống về điểm an toàn khi xảy ra sự cố.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M7 16a9 9 0 1 0 3-6.7L6 12"/><polyline points="6,6 6,12 12,12"/></svg>'
+      },
+      virus: {
+        id: 'virus',
+        name: 'Virus',
+        desc: 'Gài mã độc vào 1 vật phẩm ngẫu nhiên của đối thủ; nếu đối thủ dùng vật phẩm đó sẽ mất 1 HP.',
+        real: 'Phần mềm độc hại tự bám vào tệp tin và kích hoạt phá hoại khi người dùng mở nó.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="16" cy="16" r="6" fill="rgba(255,42,42,0.3)"/><line x1="16" y1="4" x2="16" y2="10"/><line x1="16" y1="22" x2="16" y2="28"/><line x1="4" y1="16" x2="10" y2="16"/><line x1="22" y1="16" x2="28" y2="16"/></svg>'
+      },
+      forcequit: {
+        id: 'forcequit',
+        name: 'Force Quit',
+        desc: 'Hủy bỏ toàn bộ số đạn còn lại trong băng hiện tại và lập tức nạp một băng đạn mới hoàn toàn.',
+        real: 'Lệnh buộc dừng ngay lập tức một tiến trình đang chạy và khởi tạo phiên làm việc mới.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6"><rect x="5" y="5" width="22" height="22" rx="4"/><line x1="11" y1="11" x2="21" y2="21"/><line x1="21" y1="11" x2="11" y2="21"/></svg>'
+      },
+      bruteforce: {
+        id: 'bruteforce',
+        name: 'Brute Force',
+        desc: 'Bắn liên tiếp 2 phát vào đối thủ trong cùng 1 lượt.',
+        real: 'Kỹ thuật tấn công thử dồn dập liên tiếp nhiều tổ hợp để phá vỡ mục tiêu nhanh chóng.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="16" r="5"/><circle cx="21" cy="16" r="5"/><line x1="11" y1="7" x2="11" y2="11"/><line x1="21" y1="7" x2="21" y2="11"/></svg>'
+      },
+      syntaxerror: {
+        id: 'syntaxerror',
+        name: 'Syntax Error',
+        desc: 'Hủy bỏ toàn bộ hiệu ứng đang kích hoạt của đối thủ (Firewall, Proxy, Backup, Overclock).',
+        real: 'Lỗi cú pháp khiến đoạn mã không thể biên dịch và làm vô hiệu hóa tiến trình đang chạy.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><polygon points="16,4 29,26 3,26"/><line x1="16" y1="12" x2="16" y2="19"/><circle cx="16" cy="23" r="1.2" fill="currentColor"/></svg>'
+      },
+      memoryleak: {
+        id: 'memoryleak',
+        name: 'Memory Leak',
+        desc: 'Khiến đối thủ không thể nhận thêm vật phẩm mới ở đợt nạp đạn tiếp theo.',
+        real: 'Rò rỉ bộ nhớ làm cạn kiệt RAM, khiến hệ thống không thể cấp phát thêm tài nguyên mới.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="7" y="6" width="18" height="14" rx="2"/><path d="M12 20v6M16 20v8M20 20v5"/></svg>'
+      },
+      proxy: {
+        id: 'proxy',
+        name: 'Proxy',
+        desc: 'Nếu đối thủ bắn trúng bạn bằng đạn thật ở lượt kế tiếp, sát thương bị dội ngược lại đối thủ.',
+        real: 'Máy chủ trung gian tiếp nhận và chuyển hướng yêu cầu mạng sang một đích đến khác.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 16h12a6 6 0 1 1 0 12H10"/><polyline points="14,24 10,28 14,31"/></svg>'
+      },
+      encrypt: {
+        id: 'encrypt',
+        name: 'Encrypt',
+        desc: 'Bảo vệ toàn bộ vật phẩm của bạn khỏi bị Hijack hoặc gài Virus cho đến hết vòng nạp đạn.',
+        real: 'Mã hóa dữ liệu thành dạng mật mã để ngăn kẻ khác đọc trộm hoặc chỉnh sửa trái phép.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="6" y="13" width="20" height="14" rx="3" fill="rgba(74,217,91,0.22)"/><path d="M10 13V9a6 6 0 0 1 12 0v4"/><line x1="12" y1="20" x2="20" y2="20"/></svg>'
+      },
+      clone: {
+        id: 'clone',
+        name: 'Clone',
+        desc: 'Nhân bản 1 vật phẩm bất kỳ đang có trên bàn của bạn thành 2 cái.',
+        real: 'Tạo một bản sao giống hệt của đối tượng, tệp tin hoặc kho mã nguồn hiện có.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="5" y="9" width="14" height="18" rx="2"/><rect x="13" y="5" width="14" height="18" rx="2" fill="rgba(255,255,255,0.12)"/></svg>'
+      },
+      reroll: {
+        id: 'reroll',
+        name: 'Reroll (F5)',
+        desc: 'Làm mới (đổi ngẫu nhiên) toàn bộ vật phẩm hiện có trên bàn của bạn thành vật phẩm khác.',
+        real: 'Phím tắt làm mới (Refresh) để tải lại toàn bộ dữ liệu trang web hoặc giao diện hiện tại.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M25 14a9 9 0 1 0 1 6"/><polyline points="21,14 25,14 25,10"/></svg>'
+      },
+      rootaccess: {
+        id: 'rootaccess',
+        name: 'Root Access',
+        secret: true,
+        desc: 'Cho phép bạn chọn trực tiếp 1 viên đạn bất kỳ trong băng đạn để nạp lên đầu nòng và bắn ở lượt này.',
+        real: 'Đặc quyền quản trị cao nhất (UID=0) cho phép toàn quyền can thiệp vào lõi hệ điều hành.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="#4ad95b" stroke-width="2.4"><rect x="4" y="6" width="24" height="20" rx="3" fill="rgba(74,217,91,0.2)"/><polyline points="9,13 14,16 9,19"/><line x1="16" y1="19" x2="23" y2="19"/></svg>'
+      }
+    };
+
+    const SELECTABLE_ITEM_KEYS = Object.keys(ITEM_DEFS).filter(k => !ITEM_DEFS[k].secret);
+    const CODEX_ITEM_KEYS = Object.keys(ITEM_DEFS);
+
+    /* ========================================================================
+       2. SOUND ENGINE (WEB AUDIO API)
+       ======================================================================== */
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.muted = false;
+        this.ambientGain = null;
+        this.radioTimer = null;
+        this.radioTrackIndex = -1;
+        this.radioTracks = [
+          { name: 'LO-FI BASEMENT 88.1 FM', notes: [220, 261.6, 329.6, 293.7, 220, 196, 246.9, 261.6], tempo: 420, wave: 'triangle' },
+          { name: 'SYNTHWAVE NOIR 104.5 FM', notes: [146.8, 174.6, 220, 261.6, 220, 174.6, 164.8, 196], tempo: 320, wave: 'sawtooth' },
+          { name: 'MIDNIGHT STATIC 99.9 FM', notes: [196, 233.1, 293.7, 349.2, 293.7, 233.1, 174.6, 196], tempo: 500, wave: 'sine' }
+        ];
+      }
+
+      init() {
+        try {
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) this.ctx = new AudioCtx();
+          }
+          if (this.ctx && this.ctx.state === 'suspended') {
+            this.ctx.resume();
+          }
+        } catch (e) {}
+      }
+
+      toggleMute() {
+        this.muted = !this.muted;
+        if (this.ambientGain && this.ctx) {
+          this.ambientGain.gain.setTargetAtTime(this.muted ? 0 : 0.12, this.ctx.currentTime, 0.1);
+        }
+        return this.muted;
+      }
+
+      createNoiseBuffer(duration = 0.8) {
+        const len = Math.floor(this.ctx.sampleRate * duration);
+        const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+        const ch = buf.getChannelData(0);
+        for (let i = 0; i < len; i++) ch[i] = Math.random() * 2 - 1;
+        return buf;
+      }
+
+      startAmbience() {
+        this.init();
+        if (!this.ctx || this.ambientGain) return;
+        try {
+          const now = this.ctx.currentTime;
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(this.muted ? 0 : 0.12, now);
+          gain.connect(this.ctx.destination);
+
+          const osc = this.ctx.createOscillator();
+          osc.type = 'sawtooth';
+          osc.frequency.setValueAtTime(52, now);
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(105, now);
+
+          osc.connect(filter);
+          filter.connect(gain);
+          osc.start();
+          this.ambientGain = gain;
+        } catch (e) {}
+      }
+
+      cycleRadioTrack() {
+        this.init();
+        this.stopRadio();
+        this.radioTrackIndex = (this.radioTrackIndex + 1) % (this.radioTracks.length + 1);
+        if (this.radioTrackIndex === this.radioTracks.length) {
+          this.radioTrackIndex = -1;
+          return '📻 RADIO: ĐÃ TẮT';
+        }
+        const track = this.radioTracks[this.radioTrackIndex];
+        let step = 0;
+        const playStep = () => {
+          if (!this.ctx || this.muted) return;
+          try {
+            const now = this.ctx.currentTime;
+            const freq = track.notes[step % track.notes.length];
+            step++;
+            const osc = this.ctx.createOscillator();
+            osc.type = track.wave;
+            osc.frequency.setValueAtTime(freq, now);
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'lowpass';
+            filter.frequency.setValueAtTime(900, now);
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.08, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + (track.tempo / 1000) * 0.9);
+            osc.connect(filter);
+            filter.connect(g);
+            g.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + track.tempo / 1000);
+          } catch (e) {}
+        };
+        playStep();
+        this.radioTimer = setInterval(playStep, track.tempo);
+        return '📻 ĐANG PHÁT: ' + track.name;
+      }
+
+      stopRadio() {
+        if (this.radioTimer) {
+          clearInterval(this.radioTimer);
+          this.radioTimer = null;
+        }
+      }
+
+      playShotgunBlast(sawed = false) {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const noise = this.ctx.createBufferSource();
+          noise.buffer = this.createNoiseBuffer(0.75);
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(sawed ? 4000 : 2800, now);
+          filter.frequency.exponentialRampToValueAtTime(140, now + 0.6);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(sawed ? 0.95 : 0.78, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+          noise.connect(filter);
+          filter.connect(g);
+          g.connect(this.ctx.destination);
+          noise.start(now);
+
+          const bass = this.ctx.createOscillator();
+          bass.type = 'sine';
+          bass.frequency.setValueAtTime(sawed ? 155 : 125, now);
+          bass.frequency.exponentialRampToValueAtTime(28, now + 0.3);
+          const bg = this.ctx.createGain();
+          bg.gain.setValueAtTime(0.85, now);
+          bg.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+          bass.connect(bg);
+          bg.connect(this.ctx.destination);
+          bass.start(now);
+          bass.stop(now + 0.34);
+        } catch (e) {}
+      }
+
+      playClick() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(1200, now);
+          osc.frequency.exponentialRampToValueAtTime(380, now + 0.045);
+          const g = this.ctx.createGain();
+          g.gain.setValueAtTime(0.24, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.05);
+          osc.connect(g);
+          g.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.055);
+        } catch (e) {}
+      }
+
+      playReload() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          [0, 0.14].forEach((delay, idx) => {
+            const now = this.ctx.currentTime + delay;
+            const noise = this.ctx.createBufferSource();
+            noise.buffer = this.createNoiseBuffer(0.11);
+            const f = this.ctx.createBiquadFilter();
+            f.type = 'bandpass';
+            f.frequency.setValueAtTime(idx === 0 ? 1100 : 1650, now);
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.36, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.09);
+            noise.connect(f);
+            f.connect(g);
+            g.connect(this.ctx.destination);
+            noise.start(now);
+          });
+        } catch (e) {}
+      }
+
+      playItem(itemId) {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          const g = this.ctx.createGain();
+          if (itemId === 'rootaccess') {
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(180, now);
+            osc.frequency.linearRampToValueAtTime(980, now + 0.25);
+            osc.frequency.linearRampToValueAtTime(240, now + 0.45);
+            g.gain.setValueAtTime(0.28, now);
+            g.gain.exponentialRampToValueAtTime(0.001, now + 0.52);
+            osc.connect(g);
+            g.connect(this.ctx.destination);
+            osc.start(now);
+            osc.stop(now + 0.55);
+            return;
+          }
+          osc.type = itemId === 'overclock' || itemId === 'virus' ? 'sawtooth' : 'triangle';
+          const baseFreq = itemId === 'hotfix' ? 420 : itemId === 'firewall' || itemId === 'encrypt' ? 540 : 680;
+          osc.frequency.setValueAtTime(baseFreq, now);
+          osc.frequency.exponentialRampToValueAtTime(baseFreq * 1.45, now + 0.18);
+          g.gain.setValueAtTime(0.2, now);
+          g.gain.exponentialRampToValueAtTime(0.001, now + 0.24);
+          osc.connect(g);
+          g.connect(this.ctx.destination);
+          osc.start(now);
+          osc.stop(now + 0.26);
+        } catch (e) {}
+      }
+
+      playEnd(victory) {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const notes = victory ? [220, 277.2, 329.6, 440] : [185, 165, 138.6, 98];
+          notes.forEach((freq, i) => {
+            const osc = this.ctx.createOscillator();
+            osc.type = victory ? 'triangle' : 'sawtooth';
+            osc.frequency.setValueAtTime(freq, now + i * 0.16);
+            const g = this.ctx.createGain();
+            g.gain.setValueAtTime(0.18, now + i * 0.16);
+            g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.16 + 0.75);
+            osc.connect(g);
+            g.connect(this.ctx.destination);
+            osc.start(now + i * 0.16);
+            osc.stop(now + i * 0.16 + 0.8);
+          });
+        } catch (e) {}
+      }
+    }
+
+    /* ========================================================================
+       3. CANVAS 2D FX ENGINE (ĐÈN NHẤP NHÁY, BỤI, MÁU, VỎ ĐẠN, TIA LỬA)
+       ======================================================================== */
+    class CanvasFX {
+      constructor(canvas, container) {
+        this.canvas = canvas;
+        this.container = container;
+        this.ctx = canvas.getContext('2d');
+        this.width = 0;
+        this.height = 0;
+        this.time = 0;
+        this.lampFlicker = 1;
+        this.flashAlpha = 0;
+        this.flashColor = '255, 190, 90';
+        this.dust = [];
+        this.particles = [];
+        this.shells = [];
+
+        this.resize();
+        window.addEventListener('resize', () => this.resize());
+        this.initDust();
+        this.loop();
+      }
+
+      resize() {
+        const rect = this.container.getBoundingClientRect();
+        this.width = this.canvas.width = Math.max(320, Math.floor(rect.width));
+        this.height = this.canvas.height = Math.max(320, Math.floor(rect.height));
+      }
+
+      initDust() {
+        this.dust = [];
+        for (let i = 0; i < 42; i++) {
+          this.dust.push({
+            x: Math.random() * this.width,
+            y: Math.random() * this.height,
+            r: Math.random() * 1.8 + 0.5,
+            vx: (Math.random() - 0.5) * 0.25,
+            vy: -Math.random() * 0.35 - 0.08,
+            alpha: Math.random() * 0.4 + 0.1
+          });
+        }
+      }
+
+      triggerFlash(color = '255, 190, 90', alpha = 0.6) {
+        this.flashColor = color;
+        this.flashAlpha = alpha;
+      }
+
+      spawnBlood(target = 'player', amount = 24) {
+        const cx = this.width * 0.5;
+        const cy = target === 'dealer' ? this.height * 0.28 : this.height * 0.72;
+        for (let i = 0; i < amount; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = Math.random() * 8 + 2;
+          this.particles.push({
+            x: cx + (Math.random() - 0.5) * 50,
+            y: cy + (Math.random() - 0.5) * 35,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 2,
+            r: Math.random() * 4.5 + 2,
+            color: 'rgba(185, 16, 16, 0.9)',
+            life: 1.0,
+            decay: 0.018 + Math.random() * 0.02,
+            gravity: 0.22
+          });
+        }
+      }
+
+      spawnEjectedShell(isLive) {
+        this.shells.push({
+          x: this.width * 0.52,
+          y: this.height * 0.52,
+          vx: 4 + Math.random() * 4,
+          vy: -6 - Math.random() * 3,
+          angle: 0,
+          vAngle: 0.24,
+          color: isLive ? '#d92626' : '#3c84b3',
+          life: 1.0
+        });
+      }
+
+      spawnEffectParticles(color = 'rgba(255, 195, 70, 0.9)') {
+        const cx = this.width * 0.5;
+        const cy = this.height * 0.52;
+        for (let i = 0; i < 18; i++) {
+          const angle = Math.random() * Math.PI * 2;
+          const speed = Math.random() * 6 + 1.5;
+          this.particles.push({
+            x: cx + (Math.random() - 0.5) * 60,
+            y: cy + (Math.random() - 0.5) * 30,
+            vx: Math.cos(angle) * speed,
+            vy: Math.sin(angle) * speed - 1.5,
+            r: Math.random() * 3 + 1.2,
+            color: color,
+            life: 1.0,
+            decay: 0.03,
+            gravity: 0.14
+          });
+        }
+      }
+
+      loop() {
+        this.time += 0.016;
+        const ctx = this.ctx;
+        ctx.clearRect(0, 0, this.width, this.height);
+
+        if (Math.random() < 0.02) this.lampFlicker = 0.5 + Math.random() * 0.5;
+        else this.lampFlicker += (1 - this.lampFlicker) * 0.15;
+
+        const swayX = this.width * 0.5 + Math.sin(this.time * 0.85) * 28;
+        const grad = ctx.createRadialGradient(swayX, -30, 16, swayX, this.height * 0.45, Math.max(this.width, this.height) * 0.68);
+        grad.addColorStop(0, 'rgba(215, 175, 115, ' + (0.16 * this.lampFlicker) + ')');
+        grad.addColorStop(0.5, 'rgba(110, 75, 45, ' + (0.06 * this.lampFlicker) + ')');
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = grad;
+        ctx.fillRect(0, 0, this.width, this.height);
+
+        for (let i = 0; i < this.dust.length; i++) {
+          const d = this.dust[i];
+          d.x += d.vx;
+          d.y += d.vy;
+          if (d.y < -10) { d.y = this.height + 10; d.x = Math.random() * this.width; }
+          ctx.fillStyle = 'rgba(220, 205, 180, ' + (d.alpha * this.lampFlicker) + ')';
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const p = this.particles[i];
+          p.x += p.vx;
+          p.y += p.vy;
+          p.vy += p.gravity;
+          p.life -= p.decay;
+          if (p.life <= 0) { this.particles.splice(i, 1); continue; }
+          ctx.globalAlpha = Math.max(0, p.life);
+          ctx.fillStyle = p.color;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.globalAlpha = 1;
+
+        for (let i = this.shells.length - 1; i >= 0; i--) {
+          const s = this.shells[i];
+          s.x += s.vx;
+          s.y += s.vy;
+          s.vy += 0.34;
+          s.angle += s.vAngle;
+          s.life -= 0.018;
+          if (s.life <= 0 || s.y > this.height + 40) { this.shells.splice(i, 1); continue; }
+          ctx.save();
+          ctx.translate(s.x, s.y);
+          ctx.rotate(s.angle);
+          ctx.fillStyle = s.color;
+          ctx.fillRect(-10, -5, 16, 10);
+          ctx.fillStyle = '#c9a14a';
+          ctx.fillRect(-15, -5, 6, 10);
+          ctx.restore();
+        }
+
+        if (this.flashAlpha > 0.01) {
+          ctx.fillStyle = 'rgba(' + this.flashColor + ', ' + this.flashAlpha + ')';
+          ctx.fillRect(0, 0, this.width, this.height);
+          this.flashAlpha *= 0.82;
+        }
+
+        requestAnimationFrame(() => this.loop());
+      }
+    }
+
+    /* ========================================================================
+       4. 3D INTERACTIVE LOBBY (THREE.JS — CEL-SHADING #C6E2FF + BLACK OUTLINE)
+       ======================================================================== */
+    class Lobby3D {
+      constructor(container, onInteract) {
+        this.container = container;
+        this.onInteract = onInteract;
+        this.active = false;
+        this.initialized = false;
+        this.interactables = [];
+        this.hoveredObj = null;
+
+        this.yaw = 0;
+        this.pitch = -0.05;
+        this.minYaw = -1.25; /* Giới hạn phải: Tủ sách */
+        this.maxYaw = 1.25;  /* Giới hạn trái: Máy tính */
+        this.isRightDragging = false;
+        this.lastX = 0;
+        this.lastY = 0;
+
+        this.raycaster = new THREE.Raycaster();
+        this.mouse = new THREE.Vector2();
+        this.hoverLabel = document.getElementById('lobby-hover-label');
+      }
+
+      init() {
+        if (this.initialized || typeof THREE === 'undefined') return;
+        this.initialized = true;
+
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x6e859c);
+        this.scene.fog = new THREE.Fog(0x4b5f73, 7, 17);
+
+        const w = this.container.clientWidth || 800;
+        const h = this.container.clientHeight || 600;
+        this.camera = new THREE.PerspectiveCamera(62, w / h, 0.1, 40);
+        this.camera.position.set(0, 1.65, 0.5);
+        this.camera.rotation.order = 'YXZ';
+
+        this.renderer = new THREE.WebGLRenderer({ antialias: true });
+        this.renderer.setSize(w, h);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.container.appendChild(this.renderer.domElement);
+
+        /* Ánh sáng tối u ám nhẹ cho căn phòng xanh dương #C6E2FF */
+        const ambient = new THREE.AmbientLight(0x88a8c7, 0.62);
+        this.scene.add(ambient);
+
+        const dirLight = new THREE.DirectionalLight(0xfff1dc, 0.65);
+        dirLight.position.set(1.5, 4.5, 1.2);
+        this.scene.add(dirLight);
+
+        const lampLight = new THREE.PointLight(0xffd7a8, 0.85, 11);
+        lampLight.position.set(0, 3.6, -1.0);
+        this.scene.add(lampLight);
+
+        this.buildRoom();
+        this.buildInteractiveObjects();
+        this.bindEvents();
+      }
+
+      toonMat(hex) {
+        return new THREE.MeshToonMaterial({ color: hex });
+      }
+
+      addOutlinedMesh(geo, hex, parent, pos = [0, 0, 0], rot = [0, 0, 0]) {
+        const mesh = new THREE.Mesh(geo, this.toonMat(hex));
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.rotation.set(rot[0], rot[1], rot[2]);
+
+        const edges = new THREE.EdgesGeometry(geo, 22);
+        const line = new THREE.LineSegments(edges, new THREE.LineBasicMaterial({ color: 0x0b0c10 }));
+        mesh.add(line);
+
+        parent.add(mesh);
+        return mesh;
+      }
+
+      buildRoom() {
+        const room = new THREE.Group();
+        const wallColor = 0x89aac9;
+        const floorColor = 0x6f8fad;
+        const ceilColor = 0x5c7791;
+
+        /* Sàn, Trần, 4 Tường */
+        this.addOutlinedMesh(new THREE.BoxGeometry(10, 0.2, 10), floorColor, room, [0, -0.1, 0]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(10, 0.2, 10), ceilColor, room, [0, 4.1, 0]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(10, 4, 0.2), wallColor, room, [0, 2, -4.8]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(10, 4, 0.2), wallColor, room, [0, 2, 4.8]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(0.2, 4, 10), wallColor, room, [-4.8, 2, 0]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(0.2, 4, 10), wallColor, room, [4.8, 2, 0]);
+
+        /* Đèn trần treo */
+        this.addOutlinedMesh(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 8), 0x111318, room, [0, 3.7, -1.0]);
+        this.addOutlinedMesh(new THREE.ConeGeometry(0.42, 0.28, 12), 0x3b4d61, room, [0, 3.25, -1.0]);
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), new THREE.MeshBasicMaterial({ color: 0xffe5b4 }));
+        bulb.position.set(0, 3.12, -1.0);
+        room.add(bulb);
+
+        this.scene.add(room);
+      }
+
+      registerInteractive(group, id, label) {
+        group.userData = { id, label, baseScale: group.scale.clone() };
+        group.traverse(child => {
+          if (child.isMesh) child.userData.interactRoot = group;
+        });
+        this.interactables.push(group);
+        this.scene.add(group);
+      }
+
+      buildInteractiveObjects() {
+        /* 1. QUẦY BAR (Chính diện: z = -3.4) */
+        const bar = new THREE.Group();
+        bar.position.set(0, 0, -3.4);
+        this.addOutlinedMesh(new THREE.BoxGeometry(3.4, 1.15, 0.9), 0x9ac0e3, bar, [0, 0.575, 0]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(3.65, 0.12, 1.1), 0xc6e2ff, bar, [0, 1.2, 0]);
+        /* Chai lọ & ly trên quầy bar */
+        this.addOutlinedMesh(new THREE.CylinderGeometry(0.08, 0.09, 0.42, 10), 0x4ca66b, bar, [-0.8, 1.47, -0.1]);
+        this.addOutlinedMesh(new THREE.CylinderGeometry(0.07, 0.08, 0.36, 10), 0xd4a437, bar, [-0.52, 1.44, -0.15]);
+        this.addOutlinedMesh(new THREE.CylinderGeometry(0.08, 0.07, 0.24, 10), 0xd96b6b, bar, [0.75, 1.38, 0.1]);
+        /* Ghế bar */
+        [-1.0, 0, 1.0].forEach(x => {
+          this.addOutlinedMesh(new THREE.CylinderGeometry(0.24, 0.24, 0.08, 12), 0xc6e2ff, bar, [x, 0.72, 0.85]);
+          this.addOutlinedMesh(new THREE.CylinderGeometry(0.05, 0.05, 0.7, 8), 0x2a3642, bar, [x, 0.35, 0.85]);
+        });
+        this.registerInteractive(bar, 'bar', '🍸 QUẦY BAR — Vào Trận');
+
+        /* 2. MÁY TÍNH (Bên trái: x = -3.4, z = -1.2) */
+        const comp = new THREE.Group();
+        comp.position.set(-3.4, 0, -1.2);
+        comp.rotation.y = Math.PI / 2.2;
+        this.addOutlinedMesh(new THREE.BoxGeometry(1.9, 0.08, 0.95), 0xc6e2ff, comp, [0, 0.82, 0]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(0.1, 0.8, 0.8), 0x7ea4c7, comp, [-0.82, 0.4, 0]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(0.1, 0.8, 0.8), 0x7ea4c7, comp, [0.82, 0.4, 0]);
+        /* Màn hình CRT */
+        this.addOutlinedMesh(new THREE.BoxGeometry(0.95, 0.72, 0.55), 0xbadbff, comp, [0, 1.32, -0.1]);
+        const screenMesh = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.76, 0.52),
+          new THREE.MeshBasicMaterial({ color: 0x2d8a4e })
+        );
+        screenMesh.position.set(0, 1.33, 0.185);
+        comp.add(screenMesh);
+        /* Bàn phím & Case */
+        this.addOutlinedMesh(new THREE.BoxGeometry(0.78, 0.06, 0.28), 0xdceeff, comp, [0, 0.89, 0.24]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(0.32, 0.62, 0.5), 0x8eb3d6, comp, [0.68, 1.17, -0.08]);
+        this.registerInteractive(comp, 'computer', '🖥️ MÁY TÍNH — Chọn Trang Bị');
+
+        /* 3. RADIO (Bên phải gần quầy: x = 3.2, z = -2.0) */
+        const radio = new THREE.Group();
+        radio.position.set(3.2, 0, -2.0);
+        radio.rotation.y = -Math.PI / 2.6;
+        /* Bàn nhỏ đặt Radio */
+        this.addOutlinedMesh(new THREE.BoxGeometry(1.1, 0.82, 0.72), 0x8cb0d4, radio, [0, 0.41, 0]);
+        /* Thân Radio */
+        this.addOutlinedMesh(new THREE.BoxGeometry(0.78, 0.42, 0.32), 0xc6e2ff, radio, [0, 1.03, 0]);
+        this.addOutlinedMesh(new THREE.BoxGeometry(0.32, 0.22, 0.04), 0x263442, radio, [-0.16, 1.03, 0.16]);
+        this.addOutlinedMesh(new THREE.CylinderGeometry(0.06, 0.06, 0.06, 10), 0xff8a8a, radio, [0.22, 1.03, 0.17], [Math.PI / 2, 0, 0]);
+        this.addOutlinedMesh(new THREE.CylinderGeometry(0.015, 0.015, 0.55, 6), 0x111318, radio, [0.28, 1.48, -0.05], [0, 0, -0.22]);
+        this.registerInteractive(radio, 'radio', '📻 RADIO — Đổi Nhạc Nền');
+
+        /* 4. TỦ SÁCH (Kế bên Radio bên phải: x = 3.6, z = -0.3) */
+        const shelf = new THREE.Group();
+        shelf.position.set(3.6, 0, -0.3);
+        shelf.rotation.y = -Math.PI / 2.05;
+        this.addOutlinedMesh(new THREE.BoxGeometry(1.6, 2.3, 0.52), 0x8db2d6, shelf, [0, 1.15, 0]);
+        /* Các quyển sách màu sắc trên kệ */
+        const bookColors = [0xd96b6b, 0x5fb878, 0xe0b44c, 0x6ba6d9, 0xb37cd9];
+        [0.55, 1.15, 1.75].forEach((y, row) => {
+          for (let i = 0; i < 6; i++) {
+            const c = bookColors[(i + row) % bookColors.length];
+            this.addOutlinedMesh(new THREE.BoxGeometry(0.16, 0.36, 0.34), c, shelf, [-0.54 + i * 0.21, y, 0.12]);
+          }
+        });
+        this.registerInteractive(shelf, 'bookshelf', '📚 TỦ SÁCH — Cẩm Nang Vật Phẩm');
+      }
+
+      bindEvents() {
+        const el = this.container;
+        el.addEventListener('contextmenu', e => e.preventDefault());
+
+        el.addEventListener('mousedown', e => {
+          if (!this.active) return;
+          if (e.button === 2) {
+            this.isRightDragging = true;
+            this.lastX = e.clientX;
+            this.lastY = e.clientY;
+            el.classList.add('dragging');
+          } else if (e.button === 0) {
+            this.updateRaycaster(e);
+            if (this.hoveredObj) {
+              this.onInteract(this.hoveredObj.userData.id);
+            }
+          }
+        });
+
+        window.addEventListener('mouseup', e => {
+          if (e.button === 2) {
+            this.isRightDragging = false;
+            el.classList.remove('dragging');
+          }
+        });
+
+        window.addEventListener('mousemove', e => {
+          if (!this.active) return;
+          if (this.isRightDragging) {
+            const dx = e.clientX - this.lastX;
+            const dy = e.clientY - this.lastY;
+            this.lastX = e.clientX;
+            this.lastY = e.clientY;
+
+            /* Giới hạn xoay ngang từ Máy tính đến Tủ sách */
+            this.yaw = Math.max(this.minYaw, Math.min(this.maxYaw, this.yaw - dx * 0.0055));
+            this.pitch = Math.max(-0.42, Math.min(0.32, this.pitch - dy * 0.004));
+          } else {
+            this.updateRaycaster(e);
+          }
+        });
+
+        window.addEventListener('resize', () => this.resize());
+      }
+
+      resize() {
+        if (!this.initialized || !this.renderer) return;
+        const w = this.container.clientWidth || 800;
+        const h = this.container.clientHeight || 600;
+        this.camera.aspect = w / h;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(w, h);
+      }
+
+      updateRaycaster(e) {
+        const rect = this.container.getBoundingClientRect();
+        this.mouse.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        this.mouse.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(this.mouse, this.camera);
+
+        const hits = this.raycaster.intersectObjects(this.interactables, true);
+        let found = null;
+        for (let i = 0; i < hits.length; i++) {
+          if (hits[i].object.userData && hits[i].object.userData.interactRoot) {
+            found = hits[i].object.userData.interactRoot;
+            break;
+          }
+        }
+
+        if (this.hoveredObj && this.hoveredObj !== found) {
+          this.hoveredObj.scale.copy(this.hoveredObj.userData.baseScale);
+        }
+        this.hoveredObj = found;
+
+        if (found) {
+          found.scale.copy(found.userData.baseScale).multiplyScalar(1.045);
+          this.container.classList.add('pointer');
+          this.hoverLabel.textContent = found.userData.label;
+          this.hoverLabel.style.left = (e.clientX - rect.left) + 'px';
+          this.hoverLabel.style.top = (e.clientY - rect.top) + 'px';
+          this.hoverLabel.classList.remove('hidden');
+        } else {
+          this.container.classList.remove('pointer');
+          this.hoverLabel.classList.add('hidden');
+        }
+      }
+
+      start() {
+        this.init();
+        this.active = true;
+        this.resize();
+        const animate = () => {
+          if (!this.active) return;
+          this.camera.rotation.y = this.yaw;
+          this.camera.rotation.x = this.pitch;
+          this.renderer.render(this.scene, this.camera);
+          requestAnimationFrame(animate);
+        };
+        animate();
+      }
+
+      stop() {
+        this.active = false;
+        this.isRightDragging = false;
+        this.hoverLabel.classList.add('hidden');
+      }
+    }
+
+    /* ========================================================================
+       5. CORE GAME CONTROLLER (3 STAGE NORMAL MODE + 21 IT ITEMS)
+       ======================================================================== */
+    class BuckshotGame {
+      constructor() {
+        this.viewport = document.getElementById('game-viewport');
+        this.sound = new SoundEngine();
+        this.fx = new CanvasFX(document.getElementById('fx-canvas'), this.viewport);
+        this.lobby = new Lobby3D(document.getElementById('lobby-canvas-wrap'), id => this.handleLobbyInteract(id));
+
+        this.selectedLoadout = [];
+        this.codexIndex = 0;
+        this.stageHps = [3, 4, 6];
+
+        this.resetMatchState();
+        this.bindUI();
+      }
+
+      resetMatchState() {
+        this.stage = 1;
+        this.round = 0;
+        this.turn = 'player';
+        this.isBusy = false;
+        this.gameOver = false;
+
+        this.playerPool = [];
+        this.dealerPool = [];
+
+        this.player = this.createEntity(3);
+        this.dealer = this.createEntity(3);
+
+        this.shells = [];
+        this.sawActive = false;
+        this.playerKnownShell = null;
+        this.dealerKnownShell = null;
+      }
+
+      createEntity(maxHp) {
+        return {
+          hp: maxHp,
+          maxHp: maxHp,
+          items: [],       /* { id, infected } */
+          handcuffed: false,
+          firewall: false,
+          proxy: false,
+          backupHp: null,
+          encrypted: false,
+          memoryLeak: false
+        };
+      }
+
+      bindUI() {
+        /* Nút âm thanh & Menu trong HUD */
+        document.getElementById('btn-game-mute').addEventListener('click', () => {
+          this.sound.init();
+          const muted = this.sound.toggleMute();
+          document.getElementById('btn-game-mute').textContent = muted ? '🔇' : '🔊';
+        });
+
+        document.getElementById('btn-game-menu').addEventListener('click', () => this.goToMenu());
+        document.getElementById('btn-lobby-menu').addEventListener('click', () => this.goToMenu());
+
+        /* Nút CHƠI -> Vào phòng chờ 3D */
+        document.getElementById('btn-start').addEventListener('click', () => this.openLobby());
+
+        /* Đóng các modal trong Lobby */
+        document.querySelectorAll('[data-close-modal]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.getElementById(btn.dataset.closeModal).classList.add('hidden');
+          });
+        });
+
+        /* Xác nhận vào trận từ Quầy Bar */
+        document.getElementById('btn-confirm-match').addEventListener('click', () => {
+          document.getElementById('bar-modal').classList.add('hidden');
+          this.startMatch();
+        });
+
+        /* Lật trang Codex */
+        document.getElementById('btn-codex-prev').addEventListener('click', () => {
+          this.codexIndex = (this.codexIndex - 1 + CODEX_ITEM_KEYS.length) % CODEX_ITEM_KEYS.length;
+          this.renderCodexPage();
+        });
+        document.getElementById('btn-codex-next').addEventListener('click', () => {
+          this.codexIndex = (this.codexIndex + 1) % CODEX_ITEM_KEYS.length;
+          this.renderCodexPage();
+        });
+
+        /* Tương tác chiến đấu trực tiếp */
+        document.getElementById('dealer-target').addEventListener('click', () => {
+          if (this.canPlayerAct()) this.handleShot('player', 'dealer');
+        });
+        document.getElementById('btn-shoot-self').addEventListener('click', () => {
+          if (this.canPlayerAct()) this.handleShot('player', 'player');
+        });
+
+        /* Nút kết thúc */
+        document.getElementById('btn-restart').addEventListener('click', () => this.startMatch());
+        document.getElementById('btn-end-menu').addEventListener('click', () => this.goToMenu());
+      }
+
+      showScreen(id) {
+        document.querySelectorAll('#game-viewport .screen').forEach(s => s.classList.remove('active'));
+        document.getElementById(id).classList.add('active');
+      }
+
+      wait(ms) {
+        return new Promise(resolve => setTimeout(resolve, ms));
+      }
+
+      canPlayerAct() {
+        return !this.isBusy && !this.gameOver && this.turn === 'player' && this.shells.length > 0;
+      }
+
+      goToMenu() {
+        this.gameOver = true;
+        this.isBusy = false;
+        this.lobby.stop();
+        this.sound.stopRadio();
+        document.getElementById('vignette-overlay').classList.remove('low-hp');
+        ['bar-modal', 'computer-modal', 'codex-modal', 'in-game-picker', 'root-access-overlay', 'stage-overlay', 'chamber-preview', 'magnifier-reveal', 'item-tooltip'].forEach(id => {
+          document.getElementById(id).classList.add('hidden');
+        });
+        this.showScreen('menu-screen');
+      }
+
+      /* ---------------- PHÒNG CHỜ 3D ---------------- */
+      openLobby() {
+        this.sound.init();
+        this.showScreen('lobby-screen');
+        this.lobby.start();
+      }
+
+      handleLobbyInteract(id) {
+        if (id === 'bar') {
+          this.renderBarLoadoutPreview();
+          document.getElementById('bar-modal').classList.remove('hidden');
+        } else if (id === 'computer') {
+          this.renderComputerLoadout();
+          document.getElementById('computer-modal').classList.remove('hidden');
+        } else if (id === 'bookshelf') {
+          this.renderCodexPage();
+          document.getElementById('codex-modal').classList.remove('hidden');
+        } else if (id === 'radio') {
+          const status = this.sound.cycleRadioTrack();
+          const toast = document.getElementById('radio-toast');
+          toast.textContent = status;
+          toast.classList.remove('hidden');
+          clearTimeout(this.radioToastTimeout);
+          this.radioToastTimeout = setTimeout(() => toast.classList.add('hidden'), 2600);
+        }
+      }
+
+      renderBarLoadoutPreview() {
+        const wrap = document.getElementById('bar-loadout-preview');
+        wrap.innerHTML = '';
+        if (this.selectedLoadout.length === 0) {
+          wrap.textContent = 'Bạn chưa trang bị vật phẩm nào';
+          return;
+        }
+        this.selectedLoadout.forEach(itemId => {
+          const def = ITEM_DEFS[itemId];
+          const pill = document.createElement('span');
+          pill.className = 'bar-item-pill';
+          pill.innerHTML = def.svg + '<span>' + def.name + '</span>';
+          wrap.appendChild(pill);
+        });
+      }
+
+      renderComputerLoadout() {
+        const slotsWrap = document.getElementById('loadout-slots');
+        slotsWrap.innerHTML = '';
+
+        for (let i = 0; i < 5; i++) {
+          const slot = document.createElement('div');
+          const itemId = this.selectedLoadout[i];
+          slot.className = 'loadout-slot' + (itemId ? ' filled' : '');
+
+          if (itemId) {
+            const def = ITEM_DEFS[itemId];
+            slot.innerHTML = def.svg + '<span>' + def.name + '</span>';
+            slot.title = 'Nhấn để gỡ ' + def.name;
+            slot.addEventListener('click', () => {
+              this.selectedLoadout.splice(i, 1);
+              this.renderComputerLoadout();
+            });
+          } else {
+            slot.innerHTML = '<span>Ô ' + (i + 1) + '</span>';
+          }
+
+          /* Hỗ trợ kéo thả */
+          slot.addEventListener('dragover', e => e.preventDefault());
+          slot.addEventListener('drop', e => {
+            e.preventDefault();
+            const droppedId = e.dataTransfer.getData('text/plain');
+            if (droppedId && ITEM_DEFS[droppedId] && !ITEM_DEFS[droppedId].secret) {
+              if (this.selectedLoadout.length < 5) {
+                this.selectedLoadout.push(droppedId);
+                this.renderComputerLoadout();
+              }
+            }
+          });
+
+          slotsWrap.appendChild(slot);
+        }
+
+        const poolWrap = document.getElementById('loadout-pool');
+        poolWrap.innerHTML = '';
+        SELECTABLE_ITEM_KEYS.forEach(itemId => {
+          const def = ITEM_DEFS[itemId];
+          const card = document.createElement('div');
+          card.className = 'pool-card';
+          card.draggable = true;
+          card.title = def.desc;
+          card.innerHTML = def.svg + '<span class="pool-card-name">' + def.name + '</span>';
+
+          card.addEventListener('dragstart', e => {
+            e.dataTransfer.setData('text/plain', itemId);
+          });
+
+          card.addEventListener('click', () => {
+            if (this.selectedLoadout.length < 5) {
+              this.selectedLoadout.push(itemId);
+              this.renderComputerLoadout();
+            }
+          });
+
+          poolWrap.appendChild(card);
+        });
+      }
+
+      renderCodexPage() {
+        const key = CODEX_ITEM_KEYS[this.codexIndex];
+        const def = ITEM_DEFS[key];
+        document.getElementById('codex-icon').innerHTML = def.svg;
+        document.getElementById('codex-name').textContent = def.name;
+        document.getElementById('codex-desc').textContent = def.desc;
+        document.getElementById('codex-real').textContent = def.real;
+        document.getElementById('codex-page-num').textContent = (this.codexIndex + 1) + ' / ' + CODEX_ITEM_KEYS.length;
+      }
+
+      pickRandomPool(count = 5) {
+        const shuffled = SELECTABLE_ITEM_KEYS.slice().sort(() => Math.random() - 0.5);
+        return shuffled.slice(0, count);
+      }
+
+      /* ---------------- KHỞI ĐỘNG TRẬN ĐẤU (3 STAGE) ---------------- */
+      async startMatch() {
+        this.lobby.stop();
+        this.sound.stopRadio();
+        this.sound.startAmbience();
+        this.resetMatchState();
+
+        /* Nếu chưa trang bị -> Random 5 vật phẩm cho cả người chơi & Dealer xuyên suốt ván */
+        this.playerPool = this.selectedLoadout.length > 0
+          ? this.selectedLoadout.slice()
+          : this.pickRandomPool(5);
+        this.dealerPool = this.pickRandomPool(5);
+
+        this.showScreen('game-screen');
+        await this.startStage(1);
+      }
+
+      async startStage(stageNum) {
+        this.stage = stageNum;
+        this.round = 0;
+        this.turn = 'player';
+        this.isBusy = true;
+
+        const hp = this.stageHps[stageNum - 1];
+        this.player = this.createEntity(hp);
+        this.dealer = this.createEntity(hp);
+        this.updateUI();
+
+        /* Màn hình báo Stage */
+        const ov = document.getElementById('stage-overlay');
+        document.getElementById('stage-big-title').textContent = 'STAGE ' + stageNum;
+        document.getElementById('stage-big-sub').textContent = 'HP: ' + hp + ' vs ' + hp;
+        ov.classList.remove('hidden');
+        await this.wait(1500);
+        ov.classList.add('hidden');
+
+        await this.startNewRound();
+      }
+
+      async startNewRound() {
+        if (this.gameOver) return;
+        this.isBusy = true;
+        this.round++;
+        this.sawActive = false;
+        this.playerKnownShell = null;
+        this.dealerKnownShell = null;
+        this.player.encrypted = false;
+        this.dealer.encrypted = false;
+        this.hideMagnifierReveal();
+
+        /* Phát vật phẩm ngẫu nhiên từ bộ trang bị (kiểm tra Memory Leak) */
+        const gainCount = this.stage === 1 ? 2 : 3;
+        if (this.player.memoryLeak) {
+          this.player.memoryLeak = false;
+          this.showToast('MEMORY LEAK: BẠN KHÔNG NHẬN ĐƯỢC VẬT PHẨM VÒNG NÀY!');
+        } else {
+          this.spawnItemsFromPool(this.player, this.playerPool, gainCount, true);
+        }
+
+        if (this.dealer.memoryLeak) {
+          this.dealer.memoryLeak = false;
+        } else {
+          this.spawnItemsFromPool(this.dealer, this.dealerPool, gainCount, false);
+        }
+
+        /* Tạo băng đạn 3 đến 7 viên (luôn có ít nhất 1 thật và 1 rỗng) */
+        const total = Math.floor(Math.random() * 4) + 3 + (this.stage > 1 ? 1 : 0);
+        const liveCount = Math.max(1, Math.min(total - 1, Math.floor(total / 2) + (Math.random() < 0.5 ? 0 : 1)));
+        const blankCount = total - liveCount;
+
+        const tempShells = Array(liveCount).fill(true).concat(Array(blankCount).fill(false));
+        this.updateUI();
+        this.showToast('NẠP ĐẠN: ' + liveCount + ' THẬT / ' + blankCount + ' RỖNG');
+
+        /* Hiển thị băng đạn đủ lâu (3.2s) */
+        await this.showChamberPreview(liveCount, blankCount);
+
+        /* Xáo trộn Fisher-Yates */
+        for (let i = tempShells.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const t = tempShells[i];
+          tempShells[i] = tempShells[j];
+          tempShells[j] = t;
+        }
+        this.shells = tempShells;
+
+        this.sound.playReload();
+        this.animatePump();
+        await this.wait(480);
+
+        this.isBusy = false;
+        this.updateUI();
+
+        if (this.turn === 'dealer') {
+          this.executeDealerTurn();
+        } else {
+          this.showToast('LƯỢT CỦA BẠN — NHẤN DEALER ĐỂ BẮN');
+        }
+      }
+
+      spawnItemsFromPool(entity, pool, count, allowRoot) {
+        const MAX_SLOTS = 6;
+        const activePool = (pool && pool.length > 0) ? pool : SELECTABLE_ITEM_KEYS;
+        for (let i = 0; i < count; i++) {
+          if (entity.items.length >= MAX_SLOTS) break;
+          /* Tỉ lệ 1% nhận Root Access cho người chơi */
+          if (allowRoot && Math.random() < 0.01) {
+            entity.items.push({ id: 'rootaccess', infected: false });
+          } else {
+            const pick = activePool[Math.floor(Math.random() * activePool.length)];
+            entity.items.push({ id: pick, infected: false });
+          }
+        }
+      }
+
+      async showChamberPreview(liveCount, blankCount) {
+        const preview = document.getElementById('chamber-preview');
+        const container = document.getElementById('preview-shells');
+        document.getElementById('preview-title').textContent = liveCount + ' ĐẠN THẬT  •  ' + blankCount + ' ĐẠN RỖNG';
+        container.innerHTML = '';
+
+        for (let i = 0; i < liveCount; i++) {
+          const el = document.createElement('div');
+          el.className = 'shell-icon live';
+          container.appendChild(el);
+        }
+        for (let i = 0; i < blankCount; i++) {
+          const el = document.createElement('div');
+          el.className = 'shell-icon blank';
+          container.appendChild(el);
+        }
+
+        preview.classList.remove('hidden');
+        this.sound.playReload();
+        await this.wait(3200);
+        preview.classList.add('hidden');
+      }
+
+      /* ---------------- XỬ LÝ BẮN SÚNG ---------------- */
+      async handleShot(shooter, target, skipTurnPass = false) {
+        if (this.gameOver || this.shells.length === 0) return;
+        this.isBusy = true;
+        this.hideMagnifierReveal();
+        this.hideItemTooltip();
+        this.updateUI();
+
+        const shotgun = document.getElementById('shotgun');
+        const dealerEl = document.getElementById('dealer-target');
+        const shooterObj = shooter === 'player' ? this.player : this.dealer;
+        const targetObj = target === 'player' ? this.player : this.dealer;
+
+        shotgun.classList.remove('aim-dealer', 'aim-player', 'recoil-dealer', 'recoil-player');
+        shotgun.classList.add(target === 'dealer' ? 'aim-dealer' : 'aim-player');
+        if (shooter === 'dealer') dealerEl.classList.add('aggressive');
+
+        const sName = shooter === 'player' ? 'BẠN' : 'DEALER';
+        const tName = target === shooter ? 'CHÍNH MÌNH' : (target === 'dealer' ? 'DEALER' : 'BẠN');
+        this.showToast(sName + ' NGẮM VÀO ' + tName + '...');
+        await this.wait(680);
+
+        const isLive = this.shells.pop();
+        this.playerKnownShell = null;
+        this.dealerKnownShell = null;
+
+        const damage = this.sawActive ? 2 : 1;
+        const wasSawed = this.sawActive;
+        this.sawActive = false;
+
+        if (isLive) {
+          this.sound.playShotgunBlast(wasSawed);
+          this.fx.triggerFlash('255, 185, 80', wasSawed ? 0.85 : 0.6);
+          this.fx.spawnEjectedShell(true);
+          document.getElementById('sg-muzzle-flash').classList.add('fire');
+          shotgun.classList.add(target === 'dealer' ? 'recoil-dealer' : 'recoil-player');
+          this.triggerScreenShake('heavy');
+
+          /* Kiểm tra Firewall / Proxy / Backup của mục tiêu */
+          if (target !== shooter && targetObj.firewall) {
+            targetObj.firewall = false;
+            this.fx.spawnEffectParticles('rgba(93, 178, 232, 0.95)');
+            this.showToast('🛡️ FIREWALL CHẶN HOÀN TOÀN PHÁT BẮN!');
+          } else if (target !== shooter && targetObj.proxy) {
+            targetObj.proxy = false;
+            this.fx.spawnBlood(shooter, 24);
+            shooterObj.hp = Math.max(0, shooterObj.hp - damage);
+            if (shooter === 'player') this.triggerDamageFlash();
+            else { dealerEl.classList.add('hit'); setTimeout(() => dealerEl.classList.remove('hit'), 450); }
+            this.showToast('🔁 PROXY DỘI NGƯỢC -' + damage + ' HP VỀ ' + sName + '!');
+          } else {
+            this.fx.spawnBlood(target, wasSawed ? 36 : 22);
+            targetObj.hp = Math.max(0, targetObj.hp - damage);
+            if (target === 'player') this.triggerDamageFlash();
+            else { dealerEl.classList.add('hit'); setTimeout(() => dealerEl.classList.remove('hit'), 450); }
+
+            /* Kiểm tra Backup: khôi phục HP cũ nếu bị bắn trúng */
+            if (targetObj.backupHp !== null) {
+              const restored = targetObj.backupHp;
+              targetObj.backupHp = null;
+              this.updateUI();
+              await this.wait(450);
+              targetObj.hp = restored;
+              this.fx.spawnEffectParticles('rgba(74, 217, 91, 0.9)');
+              this.showToast('♻️ BACKUP KHÔI PHỤC MÁU VỀ ' + restored + ' HP!');
+            } else {
+              this.showToast('💥 ĐOÀNG! ĐẠN THẬT (-' + damage + ' HP)');
+            }
+          }
+        } else {
+          this.sound.playClick();
+          this.fx.spawnEjectedShell(false);
+          this.triggerScreenShake('light');
+          this.showToast('*TÁCH* — ĐẠN RỖNG!');
+        }
+
+        this.updateUI();
+        await this.wait(400);
+        document.getElementById('sg-muzzle-flash').classList.remove('fire');
+        shotgun.classList.remove('aim-dealer', 'aim-player', 'recoil-dealer', 'recoil-player');
+        dealerEl.classList.remove('aggressive');
+
+        if (skipTurnPass) return;
+
+        await this.wait(380);
+        if (await this.checkStageOrGameOver()) return;
+
+        const selfBlank = (shooter === target && !isLive);
+        if (selfBlank) {
+          this.showToast(sName + ' GIỮ LƯỢT NHỜ ĐẠN RỖNG!');
+          await this.wait(650);
+        } else {
+          await this.passTurnTo(shooter === 'player' ? 'dealer' : 'player');
+        }
+
+        if (this.shells.length === 0) {
+          this.showToast('HẾT ĐẠN — ĐANG NẠP VÒNG MỚI...');
+          await this.wait(750);
+          await this.startNewRound();
+          return;
+        }
+
+        this.isBusy = false;
+        this.updateUI();
+        if (this.turn === 'dealer') this.executeDealerTurn();
+      }
+
+      async passTurnTo(nextActor) {
+        const nextObj = nextActor === 'player' ? this.player : this.dealer;
+        /* Khi lượt quay về ai thì các lá chắn 1 lượt của họ hết hạn */
+        nextObj.firewall = false;
+        nextObj.proxy = false;
+        nextObj.backupHp = null;
+
+        if (nextObj.handcuffed) {
+          nextObj.handcuffed = false;
+          this.showToast('🔒 ' + (nextActor === 'player' ? 'BẠN' : 'DEALER') + ' BỊ DEADLOCK — MẤT LƯỢT!');
+          this.updateUI();
+          await this.wait(850);
+        } else {
+          this.turn = nextActor;
+        }
+      }
+
+      /* ---------------- SỬ DỤNG 21 VẬT PHẨM IT ---------------- */
+      async useItem(actor, itemIndex) {
+        const owner = actor === 'player' ? this.player : this.dealer;
+        const opponent = actor === 'player' ? this.dealer : this.player;
+        const itemObj = owner.items[itemIndex];
+        if (!itemObj) return false;
+
+        const itemId = itemObj.id;
+        const wasInfected = itemObj.infected;
+
+        /* Kiểm tra điều kiện hợp lệ */
+        if (itemId === 'hotfix' && owner.hp >= owner.maxHp) {
+          if (actor === 'player') this.showToast('MÁU ĐÃ ĐẦY!');
+          return false;
+        }
+        if (itemId === 'deadlock' && opponent.handcuffed) {
+          if (actor === 'player') this.showToast('ĐỐI THỦ ĐÃ BỊ DEADLOCK!');
+          return false;
+        }
+        if (itemId === 'overclock' && this.sawActive) {
+          if (actor === 'player') this.showToast('SÚNG ĐÃ ĐƯỢC OVERCLOCK!');
+          return false;
+        }
+        if (itemId === 'hijack' && (opponent.items.length === 0 || opponent.encrypted)) {
+          if (actor === 'player') this.showToast(opponent.encrypted ? 'ĐỐI THỦ ĐANG BẬT ENCRYPT!' : 'ĐỐI THỦ KHÔNG CÓ VẬT PHẨM!');
+          return false;
+        }
+        if (itemId === 'virus' && (opponent.items.length === 0 || opponent.encrypted)) {
+          if (actor === 'player') this.showToast(opponent.encrypted ? 'ĐỐI THỦ ĐANG BẬT ENCRYPT!' : 'ĐỐI THỦ KHÔNG CÓ VẬT PHẨM!');
+          return false;
+        }
+        if (itemId === 'clone' && (owner.items.length <= 1 || owner.items.length >= 6)) {
+          if (actor === 'player') this.showToast('CẦN ÍT NHẤT 1 MÓN KHÁC VÀ Ô TRỐNG ĐỂ CLONE!');
+          return false;
+        }
+        if (itemId === 'reroll' && owner.items.length <= 1) {
+          if (actor === 'player') this.showToast('KHÔNG CÓ VẬT PHẨM NÀO KHÁC ĐỂ REROLL!');
+          return false;
+        }
+
+        this.isBusy = true;
+        owner.items.splice(itemIndex, 1);
+        const aName = actor === 'player' ? 'BẠN' : 'DEALER';
+        this.sound.playItem(itemId);
+        this.updateUI();
+
+        /* Kích hoạt Virus nếu vật phẩm vừa dùng bị nhiễm độc */
+        if (wasInfected) {
+          owner.hp = Math.max(0, owner.hp - 1);
+          this.fx.spawnBlood(actor, 18);
+          if (actor === 'player') this.triggerDamageFlash();
+          this.showToast('☣️ VIRUS KÍCH HOẠT! ' + aName + ' MẤT 1 HP!');
+          this.updateUI();
+          await this.wait(750);
+          if (await this.checkStageOrGameOver()) return true;
+        }
+
+        /* Thực thi từng vật phẩm */
+        if (itemId === 'inspect') {
+          const top = this.shells[this.shells.length - 1];
+          if (actor === 'player') {
+            this.playerKnownShell = top;
+            this.showMagnifierReveal(top);
+            this.showToast('🔍 INSPECT: ' + (top ? 'ĐẠN THẬT' : 'ĐẠN RỖNG'));
+            await this.wait(1700);
+          } else {
+            this.dealerKnownShell = top;
+            this.showToast('🔍 DEALER ĐANG INSPECT NÒNG SÚNG...');
+            await this.wait(850);
+          }
+        } else if (itemId === 'overclock') {
+          this.sawActive = true;
+          this.fx.spawnEffectParticles('rgba(255, 190, 60, 0.95)');
+          this.showToast('⚡ ' + aName + ' OVERCLOCK (2x SÁT THƯƠNG)!');
+          await this.wait(750);
+        } else if (itemId === 'hotfix') {
+          owner.hp = Math.min(owner.maxHp, owner.hp + 1);
+          this.fx.spawnEffectParticles('rgba(74, 217, 91, 0.9)');
+          this.showToast('🩹 ' + aName + ' HOTFIX (+1 HP)');
+          this.updateUI();
+          await this.wait(750);
+        } else if (itemId === 'flush') {
+          const ej = this.shells.pop();
+          this.playerKnownShell = null;
+          this.dealerKnownShell = null;
+          this.animatePump();
+          this.fx.spawnEjectedShell(ej);
+          this.showToast('💨 ' + aName + ' FLUSH — ĐẨY RA 1 ' + (ej ? 'ĐẠN THẬT' : 'ĐẠN RỖNG'));
+          this.updateUI();
+          await this.wait(900);
+          if (this.shells.length === 0) {
+            await this.startNewRound();
+            return true;
+          }
+        } else if (itemId === 'deadlock') {
+          opponent.handcuffed = true;
+          this.showToast('🔒 ' + aName + ' GÂY DEADLOCK ĐỐI THỦ!');
+          this.updateUI();
+          await this.wait(750);
+        } else if (itemId === 'bitflip') {
+          const idx = this.shells.length - 1;
+          this.shells[idx] = !this.shells[idx];
+          if (this.playerKnownShell !== null) this.playerKnownShell = !this.playerKnownShell;
+          if (this.dealerKnownShell !== null) this.dealerKnownShell = !this.dealerKnownShell;
+          this.fx.spawnEffectParticles('rgba(170, 120, 255, 0.9)');
+          this.showToast('🔀 ' + aName + ' BIT-FLIP — ĐẢO TRẠNG THÁI VIÊN ĐẠN!');
+          await this.wait(750);
+        } else if (itemId === 'hijack') {
+          if (actor === 'player') {
+            const stolenIdx = await this.openHijackPicker();
+            if (stolenIdx !== null && opponent.items[stolenIdx]) {
+              const stolen = opponent.items.splice(stolenIdx, 1)[0];
+              /* Vô hiệu hóa Virus nếu cướp phải món nhiễm độc */
+              const cured = stolen.infected;
+              stolen.infected = false;
+              owner.items.push(stolen);
+              this.showToast(cured
+                ? '🕵️ CƯỚP ' + ITEM_DEFS[stolen.id].name + ' & GỠ BỎ VIRUS!'
+                : '🕵️ BẠN ĐÃ HIJACK ' + ITEM_DEFS[stolen.id].name + '!');
+            } else {
+              /* Trả lại Hijack nếu người chơi bấm Hủy */
+              owner.items.push({ id: 'hijack', infected: false });
+            }
+          } else {
+            const rIdx = Math.floor(Math.random() * opponent.items.length);
+            const stolen = opponent.items.splice(rIdx, 1)[0];
+            stolen.infected = false;
+            owner.items.push(stolen);
+            this.showToast('🕵️ DEALER HIJACK ' + ITEM_DEFS[stolen.id].name + ' CỦA BẠN!');
+          }
+          this.updateUI();
+          await this.wait(800);
+        } else if (itemId === 'backdoor') {
+          const rIdx = Math.floor(Math.random() * this.shells.length);
+          const posFromTop = this.shells.length - rIdx;
+          const val = this.shells[rIdx];
+          if (actor === 'player') {
+            this.showToast('🚪 BACKDOOR: VIÊN THỨ ' + posFromTop + ' LÀ ' + (val ? 'ĐẠN THẬT!' : 'ĐẠN RỖNG!'));
+            await this.wait(1600);
+          } else {
+            this.showToast('🚪 DEALER ĐANG ĐỌC LOG BACKDOOR...');
+            await this.wait(800);
+          }
+        } else if (itemId === 'firewall') {
+          owner.firewall = true;
+          this.fx.spawnEffectParticles('rgba(93, 178, 232, 0.9)');
+          this.showToast('🛡️ ' + aName + ' BẬT FIREWALL (CHẶN 1 ĐẠN THẬT)!');
+          this.updateUI();
+          await this.wait(750);
+        } else if (itemId === 'shuffle') {
+          for (let i = this.shells.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const t = this.shells[i]; this.shells[i] = this.shells[j]; this.shells[j] = t;
+          }
+          this.playerKnownShell = null;
+          this.dealerKnownShell = null;
+          this.sound.playReload();
+          this.showToast('🎲 ' + aName + ' SHUFFLE — XÁO TRỘN LẠI BĂNG ĐẠN!');
+          await this.wait(850);
+        } else if (itemId === 'backup') {
+          owner.backupHp = owner.hp;
+          this.fx.spawnEffectParticles('rgba(74, 217, 91, 0.85)');
+          this.showToast('💾 ' + aName + ' BACKUP MỨC ' + owner.hp + ' HP!');
+          this.updateUI();
+          await this.wait(750);
+        } else if (itemId === 'virus') {
+          const cleanIndices = [];
+          opponent.items.forEach((it, idx) => { if (!it.infected) cleanIndices.push(idx); });
+          const targetIdx = cleanIndices.length > 0
+            ? cleanIndices[Math.floor(Math.random() * cleanIndices.length)]
+            : Math.floor(Math.random() * opponent.items.length);
+          opponent.items[targetIdx].infected = true;
+          this.fx.spawnEffectParticles('rgba(255, 42, 42, 0.9)');
+          this.showToast('☣️ ' + aName + ' GÀI VIRUS LÊN 1 VẬT PHẨM ĐỐI THỦ!');
+          this.updateUI();
+          await this.wait(800);
+        } else if (itemId === 'forcequit') {
+          this.showToast('⛔ ' + aName + ' FORCE QUIT — HỦY BĂNG ĐẠN & NẠP MỚI!');
+          this.shells = [];
+          await this.wait(850);
+          await this.startNewRound();
+          return true;
+        } else if (itemId === 'bruteforce') {
+          this.showToast('💥 ' + aName + ' BRUTE FORCE — XẢ 2 PHÁT LIÊN TIẾP!');
+          await this.wait(650);
+          const oppName = actor === 'player' ? 'dealer' : 'player';
+          await this.handleShot(actor, oppName, true);
+          if (await this.checkStageOrGameOver()) return true;
+          if (this.shells.length > 0) {
+            await this.wait(350);
+            await this.handleShot(actor, oppName, false);
+            return true;
+          } else {
+            await this.startNewRound();
+            return true;
+          }
+        } else if (itemId === 'syntaxerror') {
+          opponent.firewall = false;
+          opponent.proxy = false;
+          opponent.backupHp = null;
+          this.sawActive = false;
+          this.fx.spawnEffectParticles('rgba(255, 110, 110, 0.9)');
+          this.showToast('⚠️ ' + aName + ' SYNTAX ERROR — XÓA HIỆU ỨNG ĐỐI THỦ!');
+          this.updateUI();
+          await this.wait(800);
+        } else if (itemId === 'memoryleak') {
+          opponent.memoryLeak = true;
+          this.showToast('💧 ' + aName + ' MEMORY LEAK — CHẶN ĐỒ VÒNG SAU!');
+          this.updateUI();
+          await this.wait(750);
+        } else if (itemId === 'proxy') {
+          owner.proxy = true;
+          this.fx.spawnEffectParticles('rgba(255, 190, 90, 0.9)');
+          this.showToast('🔁 ' + aName + ' BẬT PROXY (DỘI NGƯỢC SÁT THƯƠNG)!');
+          this.updateUI();
+          await this.wait(750);
+        } else if (itemId === 'encrypt') {
+          owner.encrypted = true;
+          this.fx.spawnEffectParticles('rgba(74, 217, 91, 0.9)');
+          this.showToast('🔐 ' + aName + ' ENCRYPT — BẢO VỆ TOÀN BỘ VẬT PHẨM!');
+          this.updateUI();
+          await this.wait(750);
+        } else if (itemId === 'clone') {
+          const rItem = owner.items[Math.floor(Math.random() * owner.items.length)];
+          owner.items.push({ id: rItem.id, infected: false });
+          this.showToast('📋 ' + aName + ' CLONE THÊM 1 ' + ITEM_DEFS[rItem.id].name + '!');
+          this.updateUI();
+          await this.wait(750);
+        } else if (itemId === 'reroll') {
+          const count = owner.items.length;
+          const ownerPool = actor === 'player' ? this.playerPool : this.dealerPool;
+          const uniquePool = ownerPool.filter((v, idx, arr) => arr.indexOf(v) === idx);
+          const sourcePool = uniquePool.length > 1 ? ownerPool : SELECTABLE_ITEM_KEYS;
+          owner.items = [];
+          for (let i = 0; i < count; i++) {
+            const pick = sourcePool[Math.floor(Math.random() * sourcePool.length)];
+            owner.items.push({ id: pick, infected: false });
+          }
+          this.showToast('🔄 ' + aName + ' REROLL (F5) TOÀN BỘ VẬT PHẨM!');
+          this.updateUI();
+          await this.wait(800);
+        } else if (itemId === 'rootaccess') {
+          await this.playRootTakeoverAndPickShell();
+        }
+
+        if (actor === 'player') {
+          this.isBusy = false;
+          this.updateUI();
+        }
+        return true;
+      }
+
+      /* Bảng chọn vật phẩm của Dealer để Hijack */
+      openHijackPicker() {
+        return new Promise(resolve => {
+          const modal = document.getElementById('in-game-picker');
+          const title = document.getElementById('picker-title');
+          const grid = document.getElementById('picker-grid');
+          const cancelBtn = document.getElementById('picker-cancel');
+
+          title.textContent = 'HIJACK — CHỌN VẬT PHẨM CỦA DEALER ĐỂ CƯỚP';
+          grid.innerHTML = '';
+          cancelBtn.classList.remove('hidden');
+
+          this.dealer.items.forEach((itemObj, idx) => {
+            const def = ITEM_DEFS[itemObj.id];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'picker-choice-btn';
+            btn.innerHTML = def.svg + '<span>' + def.name + (itemObj.infected ? ' ☣️' : '') + '</span>';
+            btn.onclick = () => {
+              modal.classList.add('hidden');
+              resolve(idx);
+            };
+            grid.appendChild(btn);
+          });
+
+          cancelBtn.onclick = () => {
+            modal.classList.add('hidden');
+            resolve(null);
+          };
+
+          modal.classList.remove('hidden');
+        });
+      }
+
+      /* Hoạt ảnh Root Access + chọn trực tiếp 1 viên đạn trong băng */
+      async playRootTakeoverAndPickShell() {
+        const overlay = document.getElementById('root-access-overlay');
+        const term = document.getElementById('root-terminal');
+        overlay.classList.remove('hidden');
+        term.innerHTML = '';
+
+        const lines = [
+          '> sudo su - root',
+          '[OK] Bypassing Chamber_12 kernel...',
+          '[OK] UID=0 (ROOT ACCESS GRANTED)',
+          '> dump --magazine-memory',
+          '[READY] Chọn viên đạn để đưa lên đầu nòng...'
+        ];
+        for (let i = 0; i < lines.length; i++) {
+          const div = document.createElement('div');
+          div.textContent = lines[i];
+          term.appendChild(div);
+          await this.wait(280);
+        }
+        await this.wait(350);
+        overlay.classList.add('hidden');
+
+        return new Promise(resolve => {
+          const modal = document.getElementById('in-game-picker');
+          const title = document.getElementById('picker-title');
+          const grid = document.getElementById('picker-grid');
+          const cancelBtn = document.getElementById('picker-cancel');
+
+          title.textContent = 'ROOT ACCESS — CHỌN 1 VIÊN ĐẠN ĐỂ BẮN LƯỢT NÀY';
+          grid.innerHTML = '';
+          cancelBtn.classList.add('hidden');
+
+          for (let i = this.shells.length - 1; i >= 0; i--) {
+            const isLive = this.shells[i];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'picker-choice-btn';
+            btn.innerHTML = '<div class="shell-icon ' + (isLive ? 'live' : 'blank') + '"></div><span>' + (isLive ? 'ĐẠN THẬT' : 'ĐẠN RỖNG') + '</span>';
+            btn.onclick = () => {
+              const chosen = this.shells.splice(i, 1)[0];
+              this.shells.push(chosen);
+              this.playerKnownShell = chosen;
+              modal.classList.add('hidden');
+              this.showToast('💻 ROOT: ĐÃ NẠP ' + (chosen ? 'ĐẠN THẬT' : 'ĐẠN RỖNG') + ' LÊN ĐẦU NÒNG!');
+              resolve();
+            };
+            grid.appendChild(btn);
+          }
+
+          modal.classList.remove('hidden');
+        });
+      }
+
+      /* ---------------- AI DEALER (NORMAL MODE CÂN BẰNG) ---------------- */
+      async executeDealerTurn() {
+        if (this.gameOver || this.turn !== 'dealer') return;
+        this.isBusy = true;
+        this.updateUI();
+        this.showToast('DEALER ĐANG TÍNH TOÁN...');
+        await this.wait(850);
+
+        /* Normal Mode: Tối đa 2 vật phẩm mỗi lượt, tỉ lệ dùng 55% */
+        let usedCount = 0;
+        while (!this.gameOver && this.turn === 'dealer' && this.shells.length > 0 && usedCount < 2) {
+          if (Math.random() > 0.55) break;
+          const { liveLeft, blankLeft } = this.getRemainingCounts();
+          const totalLeft = liveLeft + blankLeft;
+          const liveProb = totalLeft > 0 ? liveLeft / totalLeft : 0;
+
+          let idx = -1;
+          const findItem = id => this.dealer.items.findIndex(it => it.id === id);
+
+          if (this.dealer.hp < this.dealer.maxHp) idx = findItem('hotfix');
+          if (idx === -1 && this.dealerKnownShell === null && liveLeft > 0 && blankLeft > 0) idx = findItem('inspect');
+          if (idx === -1 && !this.dealer.firewall && liveProb >= 0.45) idx = findItem('firewall');
+          if (idx === -1 && !this.sawActive && (this.dealerKnownShell === true || liveProb >= 0.72)) idx = findItem('overclock');
+          if (idx === -1 && !this.player.handcuffed && totalLeft >= 2 && (this.dealerKnownShell === true || liveProb >= 0.65)) idx = findItem('deadlock');
+          if (idx === -1 && totalLeft > 1 && this.dealerKnownShell === false) idx = findItem('flush');
+
+          if (idx === -1) break;
+          usedCount++;
+
+          const chips = document.querySelectorAll('#dealer-items .dealer-item-chip');
+          if (chips[idx]) {
+            chips[idx].classList.add('highlight-use');
+            await this.wait(360);
+          }
+
+          const ok = await this.useItem('dealer', idx);
+          if (!ok || this.gameOver || this.turn !== 'dealer' || this.shells.length === 0) return;
+          await this.wait(420);
+        }
+
+        if (this.gameOver || this.turn !== 'dealer' || this.shells.length === 0) return;
+
+        const { liveLeft, blankLeft } = this.getRemainingCounts();
+        const totalLeft = liveLeft + blankLeft;
+        const liveProb = totalLeft > 0 ? liveLeft / totalLeft : 0.5;
+
+        let shootPlayer = true;
+        if (this.dealerKnownShell !== null) {
+          shootPlayer = this.dealerKnownShell === true;
+        } else if (liveLeft === 0) {
+          shootPlayer = false;
+        } else if (blankLeft === 0) {
+          shootPlayer = true;
+        } else {
+          shootPlayer = liveProb >= 0.5;
+          /* Normal Mode: 28% xác suất đoán nhầm khi đạn còn lẫn lộn */
+          if (Math.random() < 0.28) shootPlayer = !shootPlayer;
+        }
+
+        if (this.sawActive && this.dealerKnownShell !== false && liveLeft > 0) {
+          shootPlayer = true;
+        }
+
+        await this.handleShot('dealer', shootPlayer ? 'player' : 'dealer');
+      }
+
+      getRemainingCounts() {
+        let liveLeft = 0;
+        let blankLeft = 0;
+        for (let i = 0; i < this.shells.length; i++) {
+          if (this.shells[i]) liveLeft++;
+          else blankLeft++;
+        }
+        return { liveLeft, blankLeft };
+      }
+
+      /* ---------------- KIỂM TRA CHUYỂN STAGE / KẾT THÚC ---------------- */
+      async checkStageOrGameOver() {
+        if (this.player.hp <= 0) {
+          this.gameOver = true;
+          this.isBusy = true;
+          setTimeout(() => this.showEndScreen(false), 850);
+          return true;
+        }
+        if (this.dealer.hp <= 0) {
+          if (this.stage < 3) {
+            this.isBusy = true;
+            this.showToast('HOÀN THÀNH STAGE ' + this.stage + '!');
+            await this.wait(1100);
+            await this.startStage(this.stage + 1);
+            return true;
+          } else {
+            this.gameOver = true;
+            this.isBusy = true;
+            setTimeout(() => this.showEndScreen(true), 850);
+            return true;
+          }
+        }
+        return false;
+      }
+
+      showEndScreen(victory) {
+        this.sound.playEnd(victory);
+        const box = document.getElementById('end-box');
+        box.classList.remove('victory', 'defeat');
+        box.classList.add(victory ? 'victory' : 'defeat');
+        document.getElementById('end-title').textContent = victory ? 'YOU SURVIVED' : 'YOU DIED';
+        document.getElementById('end-subtitle').textContent = victory
+          ? 'Bạn đã vượt qua cả 3 Stage và hạ gục The Dealer.'
+          : 'Bạn đã gục ngã tại Stage ' + this.stage + '.';
+        this.showScreen('end-screen');
+      }
+
+      /* ---------------- CẬP NHẬT GIAO DIỆN ---------------- */
+      updateUI() {
+        document.getElementById('stage-indicator').textContent = 'STAGE ' + this.stage + ' / 3';
+        document.getElementById('shells-remaining-num').textContent = this.shells.length;
+
+        this.renderHpBlocks('player-hp-blocks', this.player.hp, this.player.maxHp, true);
+        this.renderHpBlocks('dealer-hp-blocks', this.dealer.hp, this.dealer.maxHp, false);
+        document.getElementById('player-hp-text').textContent = this.player.hp + '/' + this.player.maxHp;
+        document.getElementById('dealer-hp-text').textContent = this.dealer.hp + '/' + this.dealer.maxHp;
+
+        document.getElementById('vignette-overlay').classList.toggle('low-hp', this.player.hp === 1 && !this.gameOver);
+        document.getElementById('shotgun').classList.toggle('sawed', this.sawActive);
+
+        document.getElementById('player-status').innerHTML = this.renderStatusIcons(this.player, this.turn === 'player' && this.sawActive);
+        document.getElementById('dealer-status').innerHTML = this.renderStatusIcons(this.dealer, this.turn === 'dealer' && this.sawActive);
+
+        const banner = document.getElementById('turn-banner');
+        if (this.turn === 'player') {
+          banner.textContent = 'LƯỢT CỦA BẠN';
+          banner.classList.remove('dealer-turn');
+        } else {
+          banner.textContent = 'LƯỢT CỦA DEALER';
+          banner.classList.add('dealer-turn');
+        }
+
+        const canAct = this.canPlayerAct();
+        document.getElementById('dealer-target').disabled = !canAct;
+        document.getElementById('btn-shoot-self').disabled = !canAct;
+
+        this.renderPlayerItems(canAct);
+        this.renderDealerItems();
+      }
+
+      renderStatusIcons(entity, hasOverclock) {
+        let html = '';
+        if (entity.handcuffed) html += '<span title="Deadlock">🔒</span>';
+        if (entity.firewall) html += '<span title="Firewall">🛡️</span>';
+        if (entity.proxy) html += '<span title="Proxy">🔁</span>';
+        if (entity.backupHp !== null) html += '<span title="Backup">💾</span>';
+        if (entity.encrypted) html += '<span title="Encrypt">🔐</span>';
+        if (entity.memoryLeak) html += '<span title="Memory Leak">💧</span>';
+        if (hasOverclock) html += '<span title="Overclock 2x">⚡</span>';
+        return html;
+      }
+
+      renderHpBlocks(containerId, hp, maxHp, isPlayer) {
+        const wrap = document.getElementById(containerId);
+        wrap.innerHTML = '';
+        for (let i = 0; i < maxHp; i++) {
+          const seg = document.createElement('div');
+          seg.className = 'hp-seg';
+          if (i < hp) seg.classList.add(isPlayer ? 'player-on' : 'dealer-on');
+          wrap.appendChild(seg);
+        }
+      }
+
+      renderPlayerItems(canAct) {
+        const wrap = document.getElementById('player-items');
+        wrap.innerHTML = '';
+        this.player.items.forEach((itemObj, idx) => {
+          const def = ITEM_DEFS[itemObj.id];
+          if (!def) return;
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'player-item-btn'
+            + (itemObj.infected ? ' infected' : '')
+            + (itemObj.id === 'rootaccess' ? ' root-item' : '');
+          btn.disabled = !canAct;
+          btn.innerHTML = def.svg + '<span>' + def.name + '</span>';
+          btn.addEventListener('mouseenter', () => this.showItemTooltip(itemObj, btn));
+          btn.addEventListener('mouseleave', () => this.hideItemTooltip());
+          btn.addEventListener('click', () => {
+            this.hideItemTooltip();
+            if (this.canPlayerAct()) this.useItem('player', idx);
+          });
+          wrap.appendChild(btn);
+        });
+      }
+
+      renderDealerItems() {
+        const wrap = document.getElementById('dealer-items');
+        wrap.innerHTML = '';
+        this.dealer.items.forEach(itemObj => {
+          const def = ITEM_DEFS[itemObj.id];
+          if (!def) return;
+          const chip = document.createElement('div');
+          chip.className = 'dealer-item-chip' + (itemObj.infected ? ' infected' : '');
+          chip.innerHTML = def.svg;
+          chip.addEventListener('mouseenter', () => this.showItemTooltip(itemObj, chip));
+          chip.addEventListener('mouseleave', () => this.hideItemTooltip());
+          wrap.appendChild(chip);
+        });
+      }
+
+      showItemTooltip(itemObj, anchorEl) {
+        const def = ITEM_DEFS[itemObj.id];
+        if (!def) return;
+        const tip = document.getElementById('item-tooltip');
+        const iconEl = document.getElementById('item-tooltip-icon');
+        const nameEl = document.getElementById('item-tooltip-name');
+        const virusEl = document.getElementById('item-tooltip-virus');
+        const descEl = document.getElementById('item-tooltip-desc');
+
+        iconEl.innerHTML = def.svg;
+        nameEl.textContent = def.name;
+        nameEl.className = 'item-tooltip-name' + (itemObj.id === 'rootaccess' ? ' root-name' : '');
+        virusEl.classList.toggle('hidden', !itemObj.infected);
+        descEl.textContent = def.desc;
+
+        tip.classList.remove('hidden');
+
+        const vpRect = this.viewport.getBoundingClientRect();
+        const elRect = anchorEl.getBoundingClientRect();
+        const tipRect = tip.getBoundingClientRect();
+
+        let left = (elRect.left - vpRect.left) + (elRect.width / 2);
+        const halfW = (tipRect.width / 2) + 12;
+        left = Math.max(halfW, Math.min(vpRect.width - halfW, left));
+
+        let top = (elRect.top - vpRect.top) - 10;
+        if (top - tipRect.height < 12) {
+          top = (elRect.bottom - vpRect.top) + tipRect.height + 10;
+        }
+
+        tip.style.left = left + 'px';
+        tip.style.top = top + 'px';
+      }
+
+      hideItemTooltip() {
+        document.getElementById('item-tooltip').classList.add('hidden');
+      }
+
+      showMagnifierReveal(isLive) {
+        const box = document.getElementById('magnifier-reveal');
+        const icon = document.getElementById('mag-shell-icon');
+        const val = document.getElementById('mag-value');
+        icon.className = 'shell-icon ' + (isLive ? 'live' : 'blank');
+        val.textContent = isLive ? 'ĐẠN THẬT (LIVE)' : 'ĐẠN RỖNG (BLANK)';
+        val.className = 'mag-value ' + (isLive ? 'live' : 'blank');
+        box.classList.remove('hidden');
+      }
+
+      hideMagnifierReveal() {
+        document.getElementById('magnifier-reveal').classList.add('hidden');
+      }
+
+      animatePump() {
+        const sg = document.getElementById('shotgun');
+        sg.classList.add('rack');
+        setTimeout(() => sg.classList.remove('rack'), 220);
+      }
+
+      triggerScreenShake(intensity = 'heavy') {
+        const cls = intensity === 'heavy' ? 'shake-heavy' : 'shake-light';
+        this.viewport.classList.remove('shake-heavy', 'shake-light');
+        void this.viewport.offsetWidth;
+        this.viewport.classList.add(cls);
+        setTimeout(() => this.viewport.classList.remove(cls), 450);
+      }
+
+      triggerDamageFlash() {
+        const flash = document.getElementById('damage-flash');
+        flash.classList.add('active');
+        setTimeout(() => flash.classList.remove('active'), 240);
+      }
+
+      showToast(msg) {
+        document.getElementById('action-toast').textContent = msg;
+      }
+    }
+
+    function initBuckshotGame() {
+      if (!window.game) {
+        window.game = new BuckshotGame();
+      }
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initBuckshotGame);
+    } else {
+      initBuckshotGame();
+    }
+  </script>
+</body>
+</html>
