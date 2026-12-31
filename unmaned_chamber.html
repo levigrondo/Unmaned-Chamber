@@ -1,0 +1,3487 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Unmaned Chamber</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <style>
+    :root {
+      --bg-dark: #060607;
+      --border-rust: #3c2f2a;
+      --text-main: #d8cfc2;
+      --text-dim: #8a7f74;
+      --blood: #b51a1a;
+      --blood-bright: #ff2a2a;
+      --blank-bright: #5db2e8;
+      --amber: #d99b26;
+      --crt-green: #4ad95b;
+      --lobby-blue: #C6E2FF;
+      --lobby-ink: #111318;
+      --font-mono: 'Courier New', Courier, monospace;
+    }
+
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; }
+
+    html, body {
+      width: 100%; height: 100%;
+      background: #000000;
+      color: var(--text-main);
+      font-family: var(--font-mono);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    #game-viewport {
+      position: relative;
+      width: min(100vw, calc(100vh * 16 / 9));
+      height: min(100vh, calc(100vw * 9 / 16));
+      aspect-ratio: 16 / 9;
+      background: var(--bg-dark);
+      overflow: hidden;
+      box-shadow: 0 0 40px rgba(0, 0, 0, 0.95);
+    }
+
+    .mini-hud-btn {
+      background: rgba(14, 11, 10, 0.88);
+      color: var(--text-main);
+      border: 1px solid var(--border-rust);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      cursor: pointer;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+    .mini-hud-btn:hover { border-color: var(--amber); color: var(--amber); }
+    .mini-hud-btn.danger-btn { border-color: #8c2c2c; color: #ff9b9b; }
+    .mini-hud-btn.danger-btn:hover { border-color: var(--blood-bright); color: #fff; background: rgba(181, 26, 26, 0.35); }
+
+    /* ================= CANVAS & OVERLAYS ================= */
+    #fx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; pointer-events: none; }
+
+    .vhs-overlay {
+      position: absolute; inset: 0; z-index: 80; pointer-events: none;
+      background: repeating-linear-gradient(0deg, rgba(0,0,0,0.2) 0px, rgba(0,0,0,0.2) 1px, transparent 1px, transparent 3px);
+      opacity: 0.55;
+      animation: vhs-flicker 0.14s infinite;
+    }
+
+    .vignette-overlay {
+      position: absolute; inset: 0; z-index: 75; pointer-events: none;
+      background: radial-gradient(circle at 50% 45%, transparent 40%, rgba(0,0,0,0.86) 100%);
+      transition: box-shadow 0.4s ease;
+    }
+    .vignette-overlay.low-hp { box-shadow: inset 0 0 120px rgba(181,26,26,0.7); animation: heartbeat-vignette 1.3s infinite; }
+
+    #game-viewport.in-lobby .vhs-overlay { opacity: 0.08; animation: none; }
+    #game-viewport.in-lobby .vignette-overlay { background: radial-gradient(circle at 50% 48%, transparent 56%, rgba(0,0,0,0.42) 100%); }
+
+    .damage-flash { position: absolute; inset: 0; z-index: 85; pointer-events: none; background: rgba(180,10,10,0); transition: background 0.12s ease-out; }
+    .damage-flash.active { background: rgba(190,15,15,0.55); }
+
+    /* ================= SCREENS ================= */
+    .screen { position: absolute; inset: 0; z-index: 10; display: none; }
+    .screen.active { display: flex; }
+    .hidden { display: none !important; }
+
+    /* ================= MAIN MENU ================= */
+    #menu-screen {
+      align-items: center;
+      justify-content: flex-end;
+      padding: 40px 8%;
+      background: radial-gradient(circle at 25% 50%, rgba(120,20,20,0.16), rgba(5,5,6,0.92) 70%);
+    }
+    .menu-right-stack { display: flex; flex-direction: column; align-items: flex-end; gap: 24px; text-align: right; z-index: 5; }
+    .game-title { font-size: clamp(2rem, 4.5vw, 3.6rem); letter-spacing: 6px; color: #f3ece2; text-shadow: 3px 0 rgba(255,42,42,0.7), -2px 0 rgba(93,178,232,0.45); }
+    .btn-play-right {
+      background: var(--blood); color: #fff; border: 2px solid var(--blood-bright); border-radius: 8px;
+      padding: 14px 48px; font-family: var(--font-mono); font-size: 1.15rem; font-weight: bold;
+      letter-spacing: 4px; cursor: pointer; box-shadow: 0 0 24px rgba(181,26,26,0.55); transition: all 0.18s ease;
+    }
+    .btn-play-right:hover { background: #d82222; transform: translateY(-2px) scale(1.03); box-shadow: 0 0 34px rgba(255,42,42,0.8); }
+
+    /* ================= 3D LOBBY ================= */
+    #lobby-screen { background: #1a2430; }
+    #lobby-canvas-wrap { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; cursor: grab; }
+    #lobby-canvas-wrap.pointer { cursor: pointer; }
+    #lobby-canvas-wrap.dragging { cursor: grabbing; }
+
+    .lobby-hud-top {
+      position: absolute; top: 14px; left: 14px; right: 14px; z-index: 15;
+      display: flex; justify-content: space-between; align-items: center; pointer-events: none;
+    }
+    .lobby-badge {
+      background: var(--lobby-blue); color: var(--lobby-ink); border: 3px solid var(--lobby-ink);
+      border-radius: 10px; padding: 6px 14px; font-family: var(--font-mono); font-weight: bold;
+      font-size: 0.8rem; letter-spacing: 1.5px; box-shadow: 4px 4px 0 var(--lobby-ink); pointer-events: auto;
+    }
+    .lobby-hint {
+      position: absolute; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 15;
+      background: rgba(198,226,255,0.94); color: var(--lobby-ink); border: 3px solid var(--lobby-ink);
+      border-radius: 10px; padding: 6px 16px; font-size: 0.78rem; font-weight: bold;
+      box-shadow: 4px 4px 0 var(--lobby-ink); pointer-events: none; white-space: nowrap;
+    }
+    .lobby-hover-label {
+      position: absolute; z-index: 16; background: var(--lobby-blue); color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink); border-radius: 8px; padding: 4px 10px; font-size: 0.78rem;
+      font-weight: bold; box-shadow: 3px 3px 0 var(--lobby-ink); pointer-events: none; transform: translate(-50%, -140%);
+    }
+    .radio-toast {
+      position: absolute; top: 60px; right: 16px; z-index: 18; background: var(--lobby-blue);
+      color: var(--lobby-ink); border: 3px solid var(--lobby-ink); border-radius: 10px;
+      padding: 8px 14px; font-size: 0.78rem; font-weight: bold; box-shadow: 4px 4px 0 var(--lobby-ink);
+    }
+
+    /* ================= 2D CEL-SHADED MODALS (#C6E2FF) ================= */
+    .toon-modal-backdrop {
+      position: absolute; inset: 0; z-index: 40; background: rgba(10,14,22,0.72);
+      display: flex; align-items: center; justify-content: center; padding: 16px;
+    }
+    .toon-modal {
+      background: var(--lobby-blue); color: var(--lobby-ink); border: 4px solid var(--lobby-ink);
+      border-radius: 16px; box-shadow: 8px 8px 0 var(--lobby-ink); width: 100%; max-width: 680px;
+      max-height: 90%; display: flex; flex-direction: column; overflow: hidden;
+    }
+    .toon-modal.small { max-width: 460px; }
+    .toon-modal-header {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 12px 18px; border-bottom: 3px solid var(--lobby-ink); background: #b1d6fc;
+    }
+    .toon-modal-title { font-size: 1rem; font-weight: bold; letter-spacing: 1.5px; }
+    .toon-close-btn {
+      width: 34px; height: 34px; background: var(--lobby-blue); color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink); border-radius: 8px; font-size: 1.1rem; font-weight: bold;
+      cursor: pointer; box-shadow: 3px 3px 0 var(--lobby-ink);
+    }
+    .toon-close-btn:hover { background: #ff9c9c; }
+    .toon-btn {
+      background: #77e69b; color: var(--lobby-ink); border: 3px solid var(--lobby-ink); border-radius: 10px;
+      padding: 10px 22px; font-family: var(--font-mono); font-size: 0.9rem; font-weight: bold;
+      cursor: pointer; box-shadow: 4px 4px 0 var(--lobby-ink); transition: transform 0.1s ease;
+    }
+    .toon-btn:hover { transform: translate(-1px, -1px); }
+    .toon-btn:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 var(--lobby-ink); }
+    .toon-btn.cancel { background: #ff9b9b; }
+
+    .bar-modal-body { padding: 22px 20px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 16px; }
+    .bar-question { font-size: 1.25rem; font-weight: bold; }
+    .bar-loadout-preview { width: 100%; display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; font-size: 0.84rem; }
+    .bar-item-pill {
+      display: inline-flex; align-items: center; gap: 6px; background: #e6f2ff;
+      border: 2px solid var(--lobby-ink); border-radius: 8px; padding: 4px 9px;
+      font-weight: bold; font-size: 0.78rem; box-shadow: 2px 2px 0 var(--lobby-ink);
+    }
+    .bar-item-pill svg { width: 18px; height: 18px; }
+    .bar-actions { display: flex; gap: 12px; justify-content: center; }
+
+    /* Computer Loadout Modal */
+    .computer-body { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden; }
+    .loadout-fixed-top { flex: 0 0 auto; padding: 14px 16px; background: #d8ebff; border-bottom: 3px solid var(--lobby-ink); }
+    .loadout-section-label { font-size: 0.78rem; font-weight: bold; margin-bottom: 8px; letter-spacing: 1px; }
+    .loadout-slots { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; }
+    .loadout-slot {
+      height: 72px; background: #eef6ff; border: 3px dashed var(--lobby-ink); border-radius: 10px;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 4px; padding: 4px; cursor: pointer; font-size: 0.68rem; font-weight: bold; text-align: center;
+    }
+    .loadout-slot.filled { border-style: solid; background: #fff; box-shadow: 3px 3px 0 var(--lobby-ink); }
+    .loadout-slot.filled:hover { background: #ffe0e0; }
+    .loadout-slot svg { width: 26px; height: 26px; }
+    .loadout-scroll-bottom { flex: 1 1 auto; overflow-y: auto; padding: 14px 16px; min-height: 160px; max-height: 280px; }
+    .loadout-pool-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 9px; }
+    .pool-card {
+      background: #fff; border: 3px solid var(--lobby-ink); border-radius: 10px; padding: 8px 6px;
+      display: flex; flex-direction: column; align-items: center; gap: 5px; cursor: pointer;
+      box-shadow: 3px 3px 0 var(--lobby-ink); transition: transform 0.12s ease, background 0.12s ease; text-align: center;
+    }
+    .pool-card:hover { background: #fff4b8; transform: translateY(-2px); }
+    .pool-card svg { width: 28px; height: 28px; }
+    .pool-card-name { font-size: 0.72rem; font-weight: bold; }
+
+    /* Bookshelf Codex Modal */
+    .codex-body { padding: 16px; display: flex; align-items: center; gap: 12px; }
+    .codex-arrow {
+      width: 42px; height: 54px; flex-shrink: 0; background: #fff; color: var(--lobby-ink);
+      border: 3px solid var(--lobby-ink); border-radius: 10px; font-size: 1.3rem; font-weight: bold;
+      cursor: pointer; box-shadow: 3px 3px 0 var(--lobby-ink);
+    }
+    .codex-arrow:hover { background: #fff3b0; }
+    .codex-page {
+      flex: 1; background: #f5faff; border: 3px solid var(--lobby-ink); border-radius: 12px; padding: 16px;
+      box-shadow: 4px 4px 0 var(--lobby-ink); display: flex; flex-direction: column; align-items: center; gap: 10px;
+    }
+    .codex-icon-wrap {
+      width: 62px; height: 62px; background: var(--lobby-blue); border: 3px solid var(--lobby-ink);
+      border-radius: 14px; display: flex; align-items: center; justify-content: center; box-shadow: 3px 3px 0 var(--lobby-ink);
+    }
+    .codex-icon-wrap svg { width: 38px; height: 38px; }
+    .codex-item-name { font-size: 1.2rem; font-weight: bold; letter-spacing: 1px; }
+    .codex-table { width: 100%; border-collapse: collapse; border: 3px solid var(--lobby-ink); background: #fff; font-size: 0.82rem; line-height: 1.48; }
+    .codex-table td { border: 2px solid var(--lobby-ink); padding: 10px 12px; text-align: left; }
+    .codex-page-num { font-size: 0.76rem; font-weight: bold; opacity: 0.75; }
+
+    /* ================= MAIN GAME SCREEN ================= */
+    #game-screen {
+      flex-direction: column; justify-content: space-between; align-items: center;
+      padding: 12px 14px;
+      background: radial-gradient(circle at 50% 20%, #1c1512 0%, #070606 72%);
+    }
+    .game-top-bar { width: 100%; display: flex; justify-content: space-between; align-items: center; z-index: 20; pointer-events: none; }
+    .stage-pill {
+      background: rgba(14,11,10,0.88); border: 1px solid var(--border-rust); border-radius: 8px;
+      padding: 5px 12px; font-size: 0.76rem; color: var(--amber); letter-spacing: 1.5px; pointer-events: auto;
+    }
+    .turn-toast-wrap { display: flex; flex-direction: column; align-items: center; gap: 4px; }
+    .turn-banner {
+      font-size: 0.76rem; font-weight: bold; letter-spacing: 2px; padding: 3px 12px; border-radius: 6px;
+      border: 1px solid var(--crt-green); color: var(--crt-green); background: rgba(0,0,0,0.78);
+    }
+    .turn-banner.dealer-turn { border-color: var(--blood-bright); color: var(--blood-bright); }
+    .action-toast {
+      font-size: 0.76rem; color: #f3e4c6; background: rgba(0,0,0,0.74);
+      padding: 3px 12px; border-radius: 6px; text-align: center; max-width: 420px;
+    }
+    .game-top-right { display: flex; align-items: center; gap: 6px; pointer-events: auto; }
+    .shell-pill { background: rgba(14,11,10,0.88); border: 1px solid var(--border-rust); border-radius: 8px; padding: 5px 10px; font-size: 0.74rem; color: var(--text-dim); }
+    .shell-pill strong { color: #fff; margin-left: 4px; }
+
+    /* Dòng chữ nhạc nền góc trái (chỉ chữ, không khung viền) */
+    .battle-bgm-label {
+      position: absolute;
+      bottom: 10px;
+      left: 14px;
+      z-index: 26;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: rgba(216, 207, 194, 0.88);
+      background: transparent;
+      border: none;
+      padding: 0;
+      pointer-events: none;
+      text-shadow: 1px 1px 3px rgba(0, 0, 0, 0.92);
+    }
+
+    #battle-bgm-yt-host {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      bottom: 0;
+      left: 0;
+      opacity: 0.001;
+      pointer-events: none;
+      overflow: hidden;
+      z-index: 0;
+    }
+
+    /* SIDE HEALTH BARS */
+    .side-hp-bar {
+      position: absolute; top: 50%; transform: translateY(-50%); z-index: 25;
+      display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 7px;
+      background: rgba(10,9,9,0.82); border: 1px solid #352925; border-radius: 10px; width: 48px;
+    }
+    .side-hp-bar.left { left: 12px; }
+    .side-hp-bar.right { right: 12px; }
+    .side-hp-label { font-size: 0.62rem; letter-spacing: 1px; color: var(--text-dim); font-weight: bold; }
+    .side-hp-blocks { display: flex; flex-direction: column-reverse; gap: 4px; align-items: center; }
+    .hp-seg { width: 10px; height: 18px; border-radius: 3px; background: #231c1a; border: 1px solid #473934; transition: all 0.25s ease; }
+    .hp-seg.player-on { background: linear-gradient(180deg, #5ef070, #1f7a2c); border-color: #93ff9f; box-shadow: 0 0 8px rgba(74,217,91,0.55); }
+    .hp-seg.dealer-on { background: linear-gradient(180deg, #f23c3c, #8c1212); border-color: #ff7070; box-shadow: 0 0 8px rgba(242,60,60,0.55); }
+    .side-hp-num { font-size: 0.68rem; font-weight: bold; color: var(--text-main); }
+    .side-status-icons { display: flex; flex-direction: column; gap: 3px; align-items: center; font-size: 0.72rem; }
+
+    /* ================= 3D PERSPECTIVE TABLE SCENE ================= */
+    .table-scene {
+      position: relative; flex: 1; width: 100%; max-width: 920px;
+      display: flex; flex-direction: column; align-items: center; justify-content: flex-end;
+      perspective: 760px; margin: 4px 56px; min-height: 0;
+    }
+    .table-surface-3d {
+      position: absolute; bottom: 8px; left: 50%; width: 96%; height: 68%;
+      transform: translateX(-50%) rotateX(46deg); transform-origin: center bottom;
+      background: radial-gradient(ellipse at 50% 35%, rgba(92,62,42,0.72) 0%, rgba(36,24,17,0.96) 65%, rgba(16,11,8,1) 100%);
+      border: 4px solid #3c291d; border-bottom: 14px solid #1e140e; border-radius: 18px;
+      box-shadow: 0 26px 50px rgba(0,0,0,0.95), inset 0 0 48px rgba(0,0,0,0.85); z-index: 2;
+    }
+    .dealer-seat { position: relative; z-index: 6; display: flex; flex-direction: column; align-items: center; margin-bottom: -24px; }
+    .dealer-target {
+      position: relative; background: transparent; border: none; cursor: crosshair; padding: 4px 12px 0;
+      display: flex; flex-direction: column; align-items: center; transition: transform 0.2s ease, filter 0.2s ease;
+      animation: dealer-breathe 3.6s ease-in-out infinite;
+    }
+    .dealer-target:disabled { cursor: default; }
+    .dealer-target:not(:disabled):hover { transform: scale(1.05); filter: drop-shadow(0 0 18px rgba(255,42,42,0.65)); }
+    .dealer-target:not(:disabled):hover .dealer-reticle { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    .dealer-reticle {
+      position: absolute; top: 44%; left: 50%; width: 92px; height: 92px;
+      border: 2px solid rgba(255,50,50,0.85); border-radius: 50%;
+      transform: translate(-50%, -50%) scale(1.25); opacity: 0; pointer-events: none;
+      transition: all 0.18s ease; box-shadow: 0 0 14px rgba(255,42,42,0.5); z-index: 8;
+    }
+    .robot-dealer-wrap {
+      width: 175px; height: 148px; display: flex; align-items: flex-end; justify-content: center;
+      filter: drop-shadow(0 12px 20px rgba(0,0,0,0.92)); transition: transform 0.2s ease, filter 0.2s ease;
+    }
+    .robot-dealer-wrap svg { width: 100%; height: 100%; display: block; }
+    .dealer-target.aggressive .robot-dealer-wrap { filter: drop-shadow(0 0 16px rgba(255,60,40,0.72)); transform: scale(1.03); }
+    .dealer-target.hit { animation: dealer-hit 0.45s ease; filter: brightness(2) saturate(2); }
+
+    /* Phụ đề hội thoại (#C6E2FF + viền đen 2D) */
+    .subtitle-backdrop {
+      position: absolute; inset: 0; z-index: 56;
+      display: flex; align-items: flex-end; justify-content: center;
+      padding: 20px 24px 24px;
+      background: linear-gradient(180deg, transparent 58%, rgba(8,12,18,0.65) 100%);
+      pointer-events: auto;
+    }
+    .subtitle-box {
+      width: 100%; max-width: 720px; background: var(--lobby-blue); color: var(--lobby-ink);
+      border: 4px solid var(--lobby-ink); border-radius: 14px; box-shadow: 6px 6px 0 var(--lobby-ink);
+      padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; cursor: pointer;
+    }
+    .subtitle-top { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid var(--lobby-ink); padding-bottom: 6px; }
+    .subtitle-speaker { font-size: 0.82rem; font-weight: bold; letter-spacing: 1.5px; text-transform: uppercase; }
+    .subtitle-text { font-size: 0.96rem; font-weight: bold; line-height: 1.55; min-height: 44px; }
+    .subtitle-footer { display: flex; justify-content: flex-end; align-items: center; gap: 10px; }
+    .subtitle-next-btn {
+      background: #77e69b; color: var(--lobby-ink); border: 3px solid var(--lobby-ink); border-radius: 8px;
+      padding: 6px 16px; font-family: var(--font-mono); font-size: 0.8rem; font-weight: bold;
+      cursor: pointer; box-shadow: 3px 3px 0 var(--lobby-ink);
+    }
+    .subtitle-next-btn:hover { background: #92f2b1; }
+    .subtitle-next-btn.exit-tut { background: #ff9b9b; margin-right: auto; }
+    .subtitle-next-btn.exit-tut:hover { background: #ffb5b5; }
+
+    .table-objects-layer {
+      position: relative; z-index: 10; width: 88%;
+      display: flex; flex-direction: column; align-items: center; justify-content: space-between;
+      gap: 10px; padding: 10px 0 18px;
+    }
+    .dealer-table-items { display: flex; justify-content: center; flex-wrap: wrap; gap: 8px; min-height: 38px; transform: scale(0.84); transform-origin: center top; }
+    .dealer-item-chip {
+      width: 44px; height: 44px; background: rgba(20,16,14,0.92); border: 1px solid #4c3b34; border-radius: 8px;
+      display: flex; align-items: center; justify-content: center; position: relative;
+      box-shadow: 0 8px 12px rgba(0,0,0,0.85); transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+    .dealer-item-chip svg { width: 26px; height: 26px; }
+    .dealer-item-chip.infected { border-color: #ff2a2a; box-shadow: 0 0 12px rgba(255,42,42,0.65), 0 8px 12px rgba(0,0,0,0.85); }
+    .dealer-item-chip.highlight-use { border-color: var(--amber); transform: scale(1.22); }
+
+    .shotgun-stage { position: relative; height: 82px; width: 100%; display: flex; align-items: center; justify-content: center; }
+    .shotgun { position: relative; display: flex; align-items: center; transition: transform 0.36s cubic-bezier(0.22,1,0.36,1); filter: drop-shadow(0 16px 14px rgba(0,0,0,0.92)); }
+    .sg-stock { width: 68px; height: 24px; background: linear-gradient(180deg, #56341f, #2a170c); border: 1px solid #140b06; border-radius: 4px 2px 2px 10px; transform: skewY(-6deg); }
+    .sg-receiver { width: 72px; height: 26px; background: linear-gradient(180deg, #4f5255, #232426); border: 1px solid #121314; position: relative; margin-left: -4px; }
+    .sg-ejection-port { position: absolute; top: 5px; right: 12px; width: 24px; height: 8px; background: #0d0d0e; border: 1px solid #595c5e; }
+    .sg-pump { width: 54px; height: 18px; background: repeating-linear-gradient(90deg, #3c2314 0 5px, #241309 5px 8px); border: 1px solid #140b06; position: absolute; left: 148px; top: 12px; z-index: 3; transition: transform 0.14s ease; }
+    .shotgun.rack .sg-pump { transform: translateX(-18px); }
+    .sg-barrel { width: 144px; height: 13px; background: linear-gradient(180deg, #61666b, #27292b); border: 1px solid #111; margin-top: -8px; transition: width 0.28s ease; }
+    .shotgun.sawed .sg-barrel { width: 78px; border-right: 3px solid var(--amber); }
+    .sg-muzzle-flash { position: absolute; right: -46px; top: -22px; width: 60px; height: 60px; border-radius: 50%; background: radial-gradient(circle, #fff 0%, #ffb733 35%, rgba(255,60,0,0) 72%); opacity: 0; transform: scale(0.4); pointer-events: none; }
+    .sg-muzzle-flash.fire { animation: muzzle-burst 0.18s ease-out; }
+    .shotgun.aim-dealer { transform: rotate(-74deg) scale(1.06); }
+    .shotgun.aim-player { transform: rotate(96deg) scale(1.1); }
+    .shotgun.recoil-dealer { transform: rotate(-74deg) translateX(-28px) scale(1.06); }
+    .shotgun.recoil-player { transform: rotate(96deg) translateX(-28px) scale(1.1); }
+
+    .btn-shoot-self {
+      background: rgba(24,17,15,0.9); color: var(--amber); border: 1px solid #6b4e22; border-radius: 8px;
+      padding: 6px 18px; font-family: var(--font-mono); font-size: 0.76rem; font-weight: bold; letter-spacing: 2px;
+      cursor: pointer; box-shadow: 0 6px 16px rgba(0,0,0,0.75); transition: all 0.16s ease;
+    }
+    .btn-shoot-self:hover:not(:disabled) { background: rgba(217,155,38,0.22); border-color: var(--amber); color: #fff; transform: translateY(-1px); }
+    .btn-shoot-self:disabled { opacity: 0.32; cursor: not-allowed; }
+
+    .player-table-items { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; min-height: 62px; transform: scale(1.02); transform-origin: center bottom; }
+    .player-item-btn {
+      width: 62px; height: 62px; background: linear-gradient(180deg, #251d1a, #130f0e); border: 2px solid #5a463d;
+      border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center;
+      gap: 3px; cursor: pointer; position: relative; color: var(--text-main); font-family: var(--font-mono);
+      box-shadow: 0 12px 18px rgba(0,0,0,0.9); transition: all 0.16s ease;
+    }
+    .player-item-btn svg { width: 28px; height: 28px; }
+    .player-item-btn span { font-size: 0.56rem; font-weight: bold; max-width: 56px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .player-item-btn:hover:not(:disabled) { border-color: var(--amber); transform: translateY(-5px) scale(1.06); box-shadow: 0 16px 22px rgba(0,0,0,0.95), 0 0 14px rgba(217,155,38,0.35); }
+    .player-item-btn:disabled { opacity: 0.42; cursor: not-allowed; }
+    .player-item-btn.infected { border-color: #ff2a2a; box-shadow: 0 0 14px rgba(255,42,42,0.7), 0 12px 18px rgba(0,0,0,0.9); }
+    .player-item-btn.root-item { border-color: #4ad95b; background: linear-gradient(180deg, #102a14, #08150a); box-shadow: 0 0 16px rgba(74,217,91,0.55), 0 12px 18px rgba(0,0,0,0.9); }
+
+    /* Tooltip vật phẩm trong ván đấu */
+    .item-tooltip {
+      position: absolute; z-index: 42; pointer-events: none; max-width: 310px;
+      background: rgba(12,10,10,0.96); border: 2px solid var(--amber); border-radius: 10px;
+      padding: 10px 13px; box-shadow: 0 10px 28px rgba(0,0,0,0.92), 0 0 14px rgba(217,155,38,0.25);
+      transform: translate(-50%, -100%);
+    }
+    .item-tooltip-head { display: flex; align-items: center; gap: 8px; margin-bottom: 5px; border-bottom: 1px solid #352924; padding-bottom: 5px; }
+    .item-tooltip-icon { width: 22px; height: 22px; flex-shrink: 0; color: var(--amber); }
+    .item-tooltip-icon svg { width: 22px; height: 22px; }
+    .item-tooltip-name { font-size: 0.84rem; font-weight: bold; color: var(--amber); letter-spacing: 1px; }
+    .item-tooltip-name.root-name { color: var(--crt-green); }
+    .item-tooltip-virus { margin-left: auto; font-size: 0.66rem; font-weight: bold; color: #ff4d4d; background: rgba(255,42,42,0.16); border: 1px solid #ff4d4d; border-radius: 4px; padding: 1px 5px; }
+    .item-tooltip-desc { font-size: 0.75rem; line-height: 1.45; color: var(--text-main); }
+
+    /* ================= OVERLAYS TRONG TRẬN ================= */
+    .chamber-preview {
+      position: absolute; inset: 0; z-index: 35; background: rgba(6,5,5,0.9);
+      display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px;
+    }
+    .preview-title { font-size: 1rem; font-weight: bold; letter-spacing: 3px; color: var(--amber); }
+    .preview-shells { display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; padding: 12px 20px; }
+    .shell-icon {
+      width: 26px; height: 58px; border-radius: 5px 5px 2px 2px; position: relative;
+      border: 1px solid rgba(255,255,255,0.25); box-shadow: 0 6px 14px rgba(0,0,0,0.85);
+    }
+    .shell-icon::after { content: ""; position: absolute; bottom: 0; left: 0; right: 0; height: 15px; background: linear-gradient(180deg, #d8b256, #8f6d24); border-top: 1px solid #523b10; }
+    .shell-icon.live { background: linear-gradient(180deg, #e02a2a, #8c0f0f); }
+    .shell-icon.blank { background: linear-gradient(180deg, #4fa4dc, #1e547a); }
+
+    .magnifier-reveal {
+      position: absolute; top: 52px; right: 14px; z-index: 38;
+      background: rgba(12,10,10,0.96); color: var(--text-main); border: 2px solid var(--amber);
+      border-radius: 10px; padding: 10px 14px; display: flex; align-items: center; gap: 12px;
+      box-shadow: 0 10px 28px rgba(0,0,0,0.92), 0 0 18px rgba(217,155,38,0.28);
+      pointer-events: none; opacity: 1; transition: opacity 0.45s ease;
+    }
+    .magnifier-reveal.fade-out { opacity: 0; }
+    .magnifier-reveal .shell-icon { width: 18px; height: 40px; }
+    .magnifier-reveal .shell-icon::after { height: 11px; }
+    .mag-text { display: flex; flex-direction: column; gap: 2px; }
+    .mag-label { font-size: 0.64rem; color: var(--text-dim); font-weight: bold; letter-spacing: 1px; }
+    .mag-value { font-size: 0.96rem; font-weight: bold; letter-spacing: 1.5px; }
+    .mag-value.live { color: var(--blood-bright); }
+    .mag-value.blank { color: var(--blank-bright); }
+
+    .in-game-picker { position: absolute; inset: 0; z-index: 45; background: rgba(6,5,6,0.86); display: flex; align-items: center; justify-content: center; padding: 16px; }
+    .picker-box {
+      width: 100%; max-width: 520px; background: #13100f; border: 2px solid var(--amber); border-radius: 12px;
+      padding: 20px; display: flex; flex-direction: column; align-items: center; gap: 16px; box-shadow: 0 16px 40px rgba(0,0,0,0.95);
+    }
+    .picker-box h3 { font-size: 0.92rem; letter-spacing: 1.5px; color: var(--amber); text-align: center; }
+    .picker-grid { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; width: 100%; }
+    .picker-choice-btn {
+      min-width: 86px; background: #1e1816; color: var(--text-main); border: 2px solid #59463e; border-radius: 10px;
+      padding: 10px 12px; display: flex; flex-direction: column; align-items: center; gap: 6px;
+      cursor: pointer; font-family: var(--font-mono); font-size: 0.72rem; font-weight: bold;
+    }
+    .picker-choice-btn:hover { border-color: var(--crt-green); background: #27201d; transform: translateY(-2px); }
+    .picker-choice-btn svg { width: 28px; height: 28px; }
+
+    #root-access-overlay { position: absolute; inset: 0; z-index: 60; background: rgba(2,12,4,0.95); display: flex; align-items: center; justify-content: center; padding: 24px; }
+    .root-terminal {
+      width: 100%; max-width: 560px; border: 2px solid var(--crt-green); border-radius: 10px;
+      background: #030d05; color: var(--crt-green); padding: 22px; font-size: 0.95rem;
+      line-height: 1.8; box-shadow: 0 0 36px rgba(74,217,91,0.45);
+    }
+
+    #stage-overlay { position: absolute; inset: 0; z-index: 50; background: rgba(5,4,4,0.94); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; }
+    .stage-big-title { font-size: 2.8rem; letter-spacing: 8px; color: var(--amber); text-shadow: 0 0 22px rgba(217,155,38,0.55); }
+    .stage-big-sub { font-size: 1rem; letter-spacing: 3px; color: var(--text-dim); }
+
+    /* ================= END SCREEN ================= */
+    #end-screen { align-items: center; justify-content: center; background: rgba(5,4,4,0.94); z-index: 65; padding: 20px; }
+    .end-box {
+      width: 100%; max-width: 460px; background: #100d0c; border: 2px solid var(--blood); border-radius: 14px;
+      padding: 34px 26px; text-align: center; display: flex; flex-direction: column; gap: 16px; box-shadow: 0 0 50px rgba(181,26,26,0.35);
+    }
+    .end-box.victory { border-color: var(--crt-green); box-shadow: 0 0 50px rgba(74,217,91,0.28); }
+    .end-title { font-size: 2.2rem; letter-spacing: 5px; }
+    .end-box.victory .end-title { color: var(--crt-green); }
+    .end-box.defeat .end-title { color: var(--blood-bright); }
+    .end-subtitle { font-size: 0.88rem; color: var(--text-dim); line-height: 1.5; }
+    .end-actions { display: flex; gap: 12px; justify-content: center; margin-top: 6px; }
+    .btn-end {
+      background: var(--blood); color: #fff; border: 2px solid var(--blood-bright); border-radius: 8px;
+      padding: 11px 24px; font-family: var(--font-mono); font-size: 0.9rem; font-weight: bold; letter-spacing: 2px; cursor: pointer;
+    }
+    .btn-end.secondary { background: transparent; border-color: var(--border-rust); color: var(--text-main); }
+    .btn-end.secondary:hover { border-color: var(--amber); color: var(--amber); }
+
+    /* ================= ANIMATIONS ================= */
+    #game-viewport.shake-heavy { animation: shake-heavy 0.42s cubic-bezier(0.36,0.07,0.19,0.97); }
+    #game-viewport.shake-light { animation: shake-light 0.22s ease; }
+
+    @keyframes shake-heavy {
+      0%, 100% { transform: translate(0, 0); }
+      15% { transform: translate(-10px, 7px); }
+      35% { transform: translate(10px, -7px); }
+      55% { transform: translate(-7px, -4px); }
+      75% { transform: translate(6px, 5px); }
+    }
+    @keyframes shake-light { 0%, 100% { transform: translate(0,0); } 35% { transform: translate(-3px,2px); } 70% { transform: translate(3px,-2px); } }
+    @keyframes dealer-breathe { 0%, 100% { transform: translateY(0px); } 50% { transform: translateY(-3px); } }
+    @keyframes dealer-hit { 0%, 100% { transform: translateX(0); } 25% { transform: translateX(-14px) rotate(-5deg); } 60% { transform: translateX(10px) rotate(4deg); } }
+    @keyframes muzzle-burst { 0% { opacity: 1; transform: scale(0.5); } 45% { opacity: 1; transform: scale(1.65); } 100% { opacity: 0; transform: scale(2.1); } }
+    @keyframes vhs-flicker { 0% { opacity: 0.52; } 50% { opacity: 0.58; } 100% { opacity: 0.53; } }
+    @keyframes heartbeat-vignette { 0%, 100% { box-shadow: inset 0 0 100px rgba(181,26,26,0.48); } 50% { box-shadow: inset 0 0 155px rgba(215,20,20,0.85); } }
+
+    @media (max-width: 720px) {
+      #menu-screen { justify-content: center; padding: 24px; }
+      .menu-right-stack { align-items: center; text-align: center; }
+      .side-hp-bar { width: 40px; padding: 8px 4px; }
+      .table-scene { margin: 4px 44px; }
+      .robot-dealer-wrap { width: 135px; height: 115px; }
+      .player-item-btn { width: 52px; height: 52px; }
+      .loadout-slots { grid-template-columns: repeat(3, 1fr); }
+    }
+  </style>
+</head>
+<body>
+  <div id="game-viewport">
+    <canvas id="fx-canvas"></canvas>
+    <div id="battle-bgm-yt-host" aria-hidden="true"></div>
+    <input type="file" id="battle-bgm-file-input" accept="audio/*" class="hidden" />
+    <div class="vhs-overlay"></div>
+    <div class="vignette-overlay" id="vignette-overlay"></div>
+    <div class="damage-flash" id="damage-flash"></div>
+
+    <!-- ================= 1. MAIN MENU ================= -->
+    <section id="menu-screen" class="screen active">
+      <div class="menu-right-stack">
+        <h1 class="game-title">Unmaned Chamber</h1>
+        <button type="button" id="btn-start" class="btn-play-right">CHƠI</button>
+      </div>
+    </section>
+
+    <!-- Hộp thoại hỏi xem hướng dẫn -->
+    <div class="toon-modal-backdrop hidden" id="tutorial-prompt-modal" style="z-index: 68;">
+      <div class="toon-modal small">
+        <div class="toon-modal-header">
+          <span class="toon-modal-title">📋 HƯỚNG DẪN CHƠI</span>
+        </div>
+        <div class="bar-modal-body">
+          <div class="bar-question">Bạn có muốn xem hướng dẫn chơi không?</div>
+          <div class="bar-actions">
+            <button type="button" id="btn-tut-yes" class="toon-btn">CÓ</button>
+            <button type="button" id="btn-tut-no" class="toon-btn cancel">KHÔNG</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ================= 2. 3D LOBBY ================= -->
+    <section id="lobby-screen" class="screen">
+      <div id="lobby-canvas-wrap"></div>
+
+      <div class="lobby-hud-top">
+        <div class="lobby-badge">PHÒNG CHỜ // LOBBY</div>
+        <button type="button" id="btn-lobby-menu" class="lobby-badge" style="cursor:pointer;">TITLE</button>
+      </div>
+
+      <div class="lobby-hint" id="lobby-hint">Giữ Chuột Phải + Kéo để nhìn quanh • Chuột Trái để tương tác</div>
+      <div class="lobby-hover-label hidden" id="lobby-hover-label"></div>
+      <div class="radio-toast hidden" id="radio-toast"></div>
+
+      <!-- Modal Robot Bartender -->
+      <div class="toon-modal-backdrop hidden" id="bar-modal">
+        <div class="toon-modal small">
+          <div class="toon-modal-header">
+            <span class="toon-modal-title">🤖 ROBOT BARTENDER</span>
+            <button type="button" class="toon-close-btn" data-close-modal="bar-modal">×</button>
+          </div>
+          <div class="bar-modal-body">
+            <div class="bar-question">Bạn lại đến à</div>
+            <div class="bar-loadout-preview" id="bar-loadout-preview"></div>
+            <div class="bar-actions">
+              <button type="button" id="btn-confirm-match" class="toon-btn">Đã sẵn sàng</button>
+              <button type="button" class="toon-btn cancel" data-close-modal="bar-modal">Còn có việc</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal Máy Tính -->
+      <div class="toon-modal-backdrop hidden" id="computer-modal">
+        <div class="toon-modal">
+          <div class="toon-modal-header">
+            <span class="toon-modal-title">🖥️ MÁY TÍNH // CHỌN TRANG BỊ</span>
+            <button type="button" class="toon-close-btn" data-close-modal="computer-modal">×</button>
+          </div>
+          <div class="computer-body">
+            <div class="loadout-fixed-top">
+              <div class="loadout-section-label">TRANG BỊ MANG VÀO TRẬN (TỐI ĐA 5 Ô — NHẤN ĐỂ GỠ)</div>
+              <div class="loadout-slots" id="loadout-slots"></div>
+            </div>
+            <div class="loadout-scroll-bottom">
+              <div class="loadout-section-label">KHO VẬT PHẨM (CLICK HOẶC KÉO THẢ LÊN TRÊN)</div>
+              <div class="loadout-pool-grid" id="loadout-pool"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ================= 3. MAIN GAME SCREEN ================= -->
+    <section id="game-screen" class="screen">
+      <div class="game-top-bar">
+        <div class="stage-pill" id="stage-indicator">STAGE 1 / 3</div>
+        <div class="turn-toast-wrap">
+          <div class="turn-banner" id="turn-banner">LƯỢT CỦA BẠN</div>
+          <div class="action-toast" id="action-toast">ĐANG CHUẨN BỊ...</div>
+        </div>
+        <div class="game-top-right">
+          <div class="shell-pill">ĐẠN:<strong id="shells-remaining-num">0</strong></div>
+          <button type="button" id="btn-exit-tutorial" class="mini-hud-btn danger-btn hidden">THOÁT HƯỚNG DẪN</button>
+          <button type="button" id="btn-game-codex" class="mini-hud-btn" title="Xem cẩm nang vật phẩm">📚 VẬT PHẨM</button>
+          <button type="button" id="btn-game-bgm-upload" class="mini-hud-btn" title="Nạp file nhạc trận đấu (file.mp3)">🎵</button>
+          <button type="button" id="btn-game-mute" class="mini-hud-btn" title="Âm thanh">🔊</button>
+          <button type="button" id="btn-game-menu" class="mini-hud-btn">MENU</button>
+        </div>
+      </div>
+
+      <div class="side-hp-bar left">
+        <span class="side-hp-label">YOU</span>
+        <div class="side-hp-blocks" id="player-hp-blocks"></div>
+        <span class="side-hp-num" id="player-hp-text">3/3</span>
+        <div class="side-status-icons" id="player-status"></div>
+      </div>
+
+      <div class="side-hp-bar right">
+        <span class="side-hp-label">DLR</span>
+        <div class="side-hp-blocks" id="dealer-hp-blocks"></div>
+        <span class="side-hp-num" id="dealer-hp-text">3/3</span>
+        <div class="side-status-icons" id="dealer-status"></div>
+      </div>
+
+      <div class="battle-bgm-label hidden" id="battle-bgm-label">Đang chơi Enemy Approaching- Toby Fox</div>
+
+      <div class="table-scene">
+        <div class="table-surface-3d"></div>
+
+        <div class="dealer-seat">
+          <button type="button" id="dealer-target" class="dealer-target" title="Nhấn để bắn Robot Bartender">
+            <div class="dealer-reticle"></div>
+            <div class="robot-dealer-wrap" id="dealer-robot-visual"></div>
+          </button>
+        </div>
+
+        <div class="table-objects-layer">
+          <div class="dealer-table-items" id="dealer-items"></div>
+
+          <div class="shotgun-stage">
+            <div class="shotgun" id="shotgun">
+              <div class="sg-stock"></div>
+              <div class="sg-receiver"><div class="sg-ejection-port"></div></div>
+              <div class="sg-pump"></div>
+              <div class="sg-barrel"></div>
+              <div class="sg-muzzle-flash" id="sg-muzzle-flash"></div>
+            </div>
+          </div>
+
+          <button type="button" id="btn-shoot-self" class="btn-shoot-self">TỰ BẮN</button>
+          <div class="player-table-items" id="player-items"></div>
+        </div>
+      </div>
+
+      <div class="chamber-preview hidden" id="chamber-preview">
+        <div class="preview-title" id="preview-title">ĐANG NẠP ĐẠN</div>
+        <div class="preview-shells" id="preview-shells"></div>
+      </div>
+
+      <div class="magnifier-reveal hidden" id="magnifier-reveal">
+        <div class="shell-icon" id="mag-shell-icon"></div>
+        <div class="mag-text">
+          <span class="mag-label">INSPECT // VIÊN HIỆN TẠI</span>
+          <span class="mag-value" id="mag-value">ĐẠN THẬT</span>
+        </div>
+      </div>
+
+      <div class="item-tooltip hidden" id="item-tooltip">
+        <div class="item-tooltip-head">
+          <div class="item-tooltip-icon" id="item-tooltip-icon"></div>
+          <span class="item-tooltip-name" id="item-tooltip-name"></span>
+          <span class="item-tooltip-virus hidden" id="item-tooltip-virus">☣️ VIRUS</span>
+        </div>
+        <div class="item-tooltip-desc" id="item-tooltip-desc"></div>
+      </div>
+
+      <div class="in-game-picker hidden" id="in-game-picker">
+        <div class="picker-box">
+          <h3 id="picker-title">CHỌN MỤC TIÊU</h3>
+          <div class="picker-grid" id="picker-grid"></div>
+          <button type="button" id="picker-cancel" class="mini-hud-btn">Hủy</button>
+        </div>
+      </div>
+
+      <div id="root-access-overlay" class="hidden">
+        <div class="root-terminal" id="root-terminal"></div>
+      </div>
+
+      <div id="stage-overlay" class="hidden">
+        <div class="stage-big-title" id="stage-big-title">STAGE 1</div>
+        <div class="stage-big-sub" id="stage-big-sub">HP: 3 vs 3</div>
+      </div>
+    </section>
+
+    <!-- ================= 4. END SCREEN ================= -->
+    <section id="end-screen" class="screen">
+      <div class="end-box" id="end-box">
+        <h1 id="end-title" class="end-title">YOU SURVIVED</h1>
+        <p id="end-subtitle" class="end-subtitle">Robot Bartender đã bị đánh bại.</p>
+        <div class="end-actions">
+          <button type="button" id="btn-restart" class="btn-end">CHƠI LẠI</button>
+          <button type="button" id="btn-end-menu" class="btn-end secondary">MENU</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Modal Tủ Sách / Cẩm nang Vật phẩm -->
+    <div class="toon-modal-backdrop hidden" id="codex-modal" style="z-index: 62;">
+      <div class="toon-modal">
+        <div class="toon-modal-header">
+          <span class="toon-modal-title">📚 TỦ SÁCH // VẬT PHẨM</span>
+          <button type="button" class="toon-close-btn" data-close-modal="codex-modal">×</button>
+        </div>
+        <div class="codex-body">
+          <button type="button" id="btn-codex-prev" class="codex-arrow">◀</button>
+          <div class="codex-page">
+            <div class="codex-icon-wrap" id="codex-icon"></div>
+            <div class="codex-item-name" id="codex-name">Inspect</div>
+            <table class="codex-table">
+              <tr><td id="codex-desc"></td></tr>
+              <tr><td id="codex-real"></td></tr>
+            </table>
+            <div class="codex-page-num" id="codex-page-num">1 / 21</div>
+          </div>
+          <button type="button" id="btn-codex-next" class="codex-arrow">▶</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Hộp thoại phụ đề -->
+    <div class="subtitle-backdrop hidden" id="subtitle-backdrop">
+      <div class="subtitle-box" id="subtitle-box">
+        <div class="subtitle-top">
+          <span class="subtitle-speaker" id="subtitle-speaker">🤖 ROBOT BARTENDER</span>
+        </div>
+        <div class="subtitle-text" id="subtitle-text"></div>
+        <div class="subtitle-footer">
+          <button type="button" class="subtitle-next-btn exit-tut hidden" id="btn-subtitle-exit-tut">THOÁT HƯỚNG DẪN</button>
+          <button type="button" class="subtitle-next-btn" id="subtitle-next-btn">TIẾP TỤC ▶</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    /* ========================================================================
+       0. HÌNH ẢNH ROBOT BARTENDER (uid1, uid2, uid3)
+       ======================================================================== */
+    function getRobotSVG(variant = 'uid1') {
+      let horns = '';
+      let eyes = '';
+      if (variant === 'uid1') {
+        horns = ''
+          + '<path d="M90,66 L66,18 L92,42 L106,30 L118,54 Z" fill="#7fc8f8" stroke="#2c1d18" stroke-width="5" stroke-linejoin="round"/>'
+          + '<path d="M230,66 L254,18 L228,42 L214,30 L202,54 Z" fill="#7fc8f8" stroke="#2c1d18" stroke-width="5" stroke-linejoin="round"/>'
+          + '<polygon points="100,48 122,42 114,72" fill="#8b2920" stroke="#2c1d18" stroke-width="4"/>'
+          + '<polygon points="220,48 198,42 206,72" fill="#8b2920" stroke="#2c1d18" stroke-width="4"/>';
+        eyes = ''
+          + '<ellipse cx="132" cy="96" rx="13" ry="19" fill="#fdf6d0" stroke="#2c1d18" stroke-width="4.5"/>'
+          + '<ellipse cx="188" cy="96" rx="13" ry="19" fill="#fdf6d0" stroke="#2c1d18" stroke-width="4.5"/>';
+      } else if (variant === 'uid2') {
+        horns = ''
+          + '<path d="M98,66 Q72,42 64,12 Q94,30 116,52 Z" fill="#7ce6d2" stroke="#2c1d18" stroke-width="5" stroke-linejoin="round"/>'
+          + '<path d="M222,66 Q248,42 256,12 Q226,30 204,52 Z" fill="#7ce6d2" stroke="#2c1d18" stroke-width="5" stroke-linejoin="round"/>'
+          + '<path d="M84,38 L104,48 M78,50 L101,58" stroke="#2c1d18" stroke-width="3"/>'
+          + '<path d="M236,38 L216,48 M242,50 L219,58" stroke="#2c1d18" stroke-width="3"/>'
+          + '<polygon points="100,48 122,42 114,72" fill="#8b2920" stroke="#2c1d18" stroke-width="4"/>'
+          + '<polygon points="220,48 198,42 206,72" fill="#8b2920" stroke="#2c1d18" stroke-width="4"/>';
+        eyes = ''
+          + '<path d="M116,80 L144,94 Q142,116 124,114 Q112,104 116,80 Z" fill="#fdf6d0" stroke="#2c1d18" stroke-width="4.5"/>'
+          + '<path d="M204,82 L172,96 Q178,114 196,108 Q206,98 204,82 Z" fill="#fdf6d0" stroke="#2c1d18" stroke-width="4.5"/>';
+      } else {
+        horns = ''
+          + '<path d="M96,74 L60,54 L86,12 L100,42 L116,52 Z" fill="#e58c38" stroke="#2c1d18" stroke-width="5" stroke-linejoin="round"/>'
+          + '<path d="M224,74 L260,54 L234,12 L220,42 L204,52 Z" fill="#e58c38" stroke="#2c1d18" stroke-width="5" stroke-linejoin="round"/>'
+          + '<path d="M74,48 L100,56 M82,34 L104,45" stroke="#2c1d18" stroke-width="3"/>'
+          + '<path d="M246,48 L220,56 M238,34 L216,45" stroke="#2c1d18" stroke-width="3"/>'
+          + '<polygon points="100,48 122,42 114,72" fill="#8b2920" stroke="#2c1d18" stroke-width="4"/>'
+          + '<polygon points="220,48 198,42 206,72" fill="#8b2920" stroke="#2c1d18" stroke-width="4"/>';
+        eyes = ''
+          + '<path d="M114,82 L148,104 Q134,118 118,106 Z" fill="#fdf6d0" stroke="#2c1d18" stroke-width="4.5"/>'
+          + '<path d="M206,82 L172,104 Q186,118 202,106 Z" fill="#fdf6d0" stroke="#2c1d18" stroke-width="4.5"/>';
+      }
+
+      return '<svg viewBox="0 0 320 270" xmlns="http://www.w3.org/2000/svg">'
+        + '<path d="M46,162 Q12,202 12,270 L66,270 L66,162 Z" fill="#8a9aa1" stroke="#2c1d18" stroke-width="5"/>'
+        + '<path d="M274,162 Q308,202 308,270 L254,270 L254,162 Z" fill="#8a9aa1" stroke="#2c1d18" stroke-width="5"/>'
+        + '<path d="M22,206 Q44,218 64,210 M16,238 Q42,248 64,240" fill="none" stroke="#2c1d18" stroke-width="3.5"/>'
+        + '<path d="M298,206 Q276,218 256,210 M304,238 Q278,248 256,240" fill="none" stroke="#2c1d18" stroke-width="3.5"/>'
+        + '<polygon points="34,162 66,162 66,204" fill="#d9382e" stroke="#2c1d18" stroke-width="4.5"/>'
+        + '<polygon points="286,162 254,162 254,204" fill="#d9382e" stroke="#2c1d18" stroke-width="4.5"/>'
+        + '<rect x="58" y="154" width="204" height="116" fill="#3a3b3e" stroke="#2c1d18" stroke-width="5"/>'
+        + '<polygon points="106,154 214,154 160,248" fill="#eef3f7" stroke="#2c1d18" stroke-width="4"/>'
+        + '<polygon points="118,162 152,174 128,196" fill="#dd4b60" stroke="#2c1d18" stroke-width="4" stroke-linejoin="round"/>'
+        + '<polygon points="202,162 168,174 192,196" fill="#dd4b60" stroke="#2c1d18" stroke-width="4" stroke-linejoin="round"/>'
+        + '<rect x="148" y="168" width="24" height="18" rx="4" fill="#dd4b60" stroke="#2c1d18" stroke-width="4"/>'
+        + '<circle cx="150" cy="242" r="4" fill="#f0d96e" stroke="#2c1d18" stroke-width="2.5"/>'
+        + '<circle cx="170" cy="242" r="4" fill="#f0d96e" stroke="#2c1d18" stroke-width="2.5"/>'
+        + '<polygon points="204,178 214,178 214,198 198,198" fill="#eae07d" stroke="#2c1d18" stroke-width="3"/>'
+        + '<rect x="220" y="176" width="32" height="22" fill="#eae07d" stroke="#2c1d18" stroke-width="3"/>'
+        + '<rect x="198" y="204" width="38" height="18" fill="#eae07d" stroke="#2c1d18" stroke-width="3"/>'
+        + '<rect x="242" y="204" width="12" height="18" fill="#eae07d" stroke="#2c1d18" stroke-width="3"/>'
+        + '<path d="M26,256 Q34,218 54,210 L66,226 Q52,234 46,256 Z" fill="#dd4b60" stroke="#2c1d18" stroke-width="4"/>'
+        + '<path d="M62,270 Q84,264 98,246 L112,256 Q96,270 80,270 Z" fill="#dd4b60" stroke="#2c1d18" stroke-width="4"/>'
+        + '<circle cx="52" cy="264" r="18" fill="#f2ad4b" stroke="#2c1d18" stroke-width="4.5"/>'
+        + horns
+        + '<path d="M98,136 L98,94 A62,62 0 0,1 222,94 L222,136 Z" fill="#dc4e61" stroke="#2c1d18" stroke-width="5"/>'
+        + '<path d="M108,88 A52,52 0 0,1 148,46" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="6" stroke-linecap="round"/>'
+        + eyes
+        + '<polygon points="78,128 112,126 118,112 128,126 242,124 228,154 92,154" fill="#f2ad4b" stroke="#2c1d18" stroke-width="5" stroke-linejoin="round"/>'
+        + '</svg>';
+    }
+
+    function createRobotCanvasTexture() {
+      const c = document.createElement('canvas');
+      c.width = 512; c.height = 432;
+      const ctx = c.getContext('2d');
+      ctx.save();
+      ctx.scale(512 / 320, 432 / 270);
+      ctx.lineJoin = 'round'; ctx.lineCap = 'round';
+
+      ctx.fillStyle = '#8a9aa1'; ctx.strokeStyle = '#2c1d18'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(46,162); ctx.quadraticCurveTo(12,202,12,270); ctx.lineTo(66,270); ctx.lineTo(66,162); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(274,162); ctx.quadraticCurveTo(308,202,308,270); ctx.lineTo(254,270); ctx.lineTo(254,162); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      ctx.lineWidth = 3.5;
+      ctx.beginPath(); ctx.moveTo(22,206); ctx.quadraticCurveTo(44,218,64,210); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(16,238); ctx.quadraticCurveTo(42,248,64,240); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(298,206); ctx.quadraticCurveTo(276,218,256,210); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(304,238); ctx.quadraticCurveTo(278,248,256,240); ctx.stroke();
+
+      ctx.lineWidth = 4.5; ctx.fillStyle = '#d9382e';
+      ctx.beginPath(); ctx.moveTo(34,162); ctx.lineTo(66,162); ctx.lineTo(66,204); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(286,162); ctx.lineTo(254,162); ctx.lineTo(254,204); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      ctx.lineWidth = 5; ctx.fillStyle = '#3a3b3e';
+      ctx.fillRect(58,154,204,116); ctx.strokeRect(58,154,204,116);
+
+      ctx.fillStyle = '#eef3f7'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(106,154); ctx.lineTo(214,154); ctx.lineTo(160,248); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = '#dd4b60';
+      ctx.beginPath(); ctx.moveTo(118,162); ctx.lineTo(152,174); ctx.lineTo(128,196); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(202,162); ctx.lineTo(168,174); ctx.lineTo(192,196); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillRect(148,168,24,18); ctx.strokeRect(148,168,24,18);
+
+      ctx.fillStyle = '#f0d96e'; ctx.lineWidth = 2.5;
+      ctx.beginPath(); ctx.arc(150,242,4,0,Math.PI*2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.arc(170,242,4,0,Math.PI*2); ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = '#eae07d'; ctx.lineWidth = 3;
+      ctx.beginPath(); ctx.moveTo(204,178); ctx.lineTo(214,178); ctx.lineTo(214,198); ctx.lineTo(198,198); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillRect(220,176,32,22); ctx.strokeRect(220,176,32,22);
+      ctx.fillRect(198,204,38,18); ctx.strokeRect(198,204,38,18);
+      ctx.fillRect(242,204,12,18); ctx.strokeRect(242,204,12,18);
+
+      ctx.fillStyle = '#dd4b60'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(26,256); ctx.quadraticCurveTo(34,218,54,210); ctx.lineTo(66,226); ctx.quadraticCurveTo(52,234,46,256); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(62,270); ctx.quadraticCurveTo(84,264,98,246); ctx.lineTo(112,256); ctx.quadraticCurveTo(96,270,80,270); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.fillStyle = '#f2ad4b'; ctx.lineWidth = 4.5;
+      ctx.beginPath(); ctx.arc(52,264,18,0,Math.PI*2); ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = '#7fc8f8'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(90,66); ctx.lineTo(66,18); ctx.lineTo(92,42); ctx.lineTo(106,30); ctx.lineTo(118,54); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(230,66); ctx.lineTo(254,18); ctx.lineTo(228,42); ctx.lineTo(214,30); ctx.lineTo(202,54); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = '#8b2920'; ctx.lineWidth = 4;
+      ctx.beginPath(); ctx.moveTo(100,48); ctx.lineTo(122,42); ctx.lineTo(114,72); ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(220,48); ctx.lineTo(198,42); ctx.lineTo(206,72); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = '#dc4e61'; ctx.lineWidth = 5;
+      ctx.beginPath(); ctx.moveTo(98,136); ctx.lineTo(98,94); ctx.arc(160,94,62,Math.PI,0,false); ctx.lineTo(222,136); ctx.closePath(); ctx.fill(); ctx.stroke();
+
+      ctx.strokeStyle = 'rgba(255,255,255,0.28)'; ctx.lineWidth = 6;
+      ctx.beginPath(); ctx.arc(160,94,52,Math.PI+0.12,Math.PI*1.42,false); ctx.stroke();
+
+      ctx.fillStyle = '#fdf6d0'; ctx.strokeStyle = '#2c1d18'; ctx.lineWidth = 4.5;
+      ctx.beginPath(); ctx.ellipse(132,96,13,19,0,0,Math.PI*2); ctx.fill(); ctx.stroke();
+      ctx.beginPath(); ctx.ellipse(188,96,13,19,0,0,Math.PI*2); ctx.fill(); ctx.stroke();
+
+      ctx.fillStyle = '#f2ad4b'; ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.moveTo(78,128); ctx.lineTo(112,126); ctx.lineTo(118,112); ctx.lineTo(128,126);
+      ctx.lineTo(242,124); ctx.lineTo(228,154); ctx.lineTo(92,154);
+      ctx.closePath(); ctx.fill(); ctx.stroke();
+      ctx.restore();
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.needsUpdate = true;
+      return tex;
+    }
+
+    /* ========================================================================
+       1. DANH SÁCH 21 VẬT PHẨM IT
+       ======================================================================== */
+    const ITEM_DEFS = {
+      inspect: {
+        id: 'inspect', name: 'Inspect',
+        desc: 'Kiểm tra viên đạn hiện tại trong nòng là đạn thật hay đạn giả.',
+        real: 'Công cụ kiểm tra mã nguồn và trạng thái phần tử trực tiếp trên trình duyệt/hệ thống.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="14" cy="14" r="8"/><line x1="20" y1="20" x2="28" y2="28"/><circle cx="14" cy="14" r="3" fill="currentColor"/></svg>'
+      },
+      overclock: {
+        id: 'overclock', name: 'Overclock',
+        desc: 'Ép xung vũ khí, tăng gấp đôi sát thương cho phát bắn tiếp theo.',
+        real: 'Kỹ thuật đẩy xung nhịp CPU/GPU vượt mức mặc định để tăng hiệu năng tức thời.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><polygon points="18,3 7,18 15,18 13,29 25,14 17,14" fill="rgba(255,190,60,0.35)"/></svg>'
+      },
+      hotfix: {
+        id: 'hotfix', name: 'Hotfix',
+        desc: 'Vá lỗi hệ thống, hồi ngay +1 HP (không vượt quá HP tối đa).',
+        real: 'Bản vá khẩn cấp được tung ra ngay lập tức để khắc phục lỗi nghiêm trọng đang chạy.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="6" y="6" width="20" height="20" rx="4"/><line x1="16" y1="11" x2="16" y2="21"/><line x1="11" y1="16" x2="21" y2="16"/></svg>'
+      },
+      flush: {
+        id: 'flush', name: 'Flush',
+        desc: 'Xả bộ nhớ đệm, đẩy viên đạn hiện tại ra khỏi nòng mà không bắn.',
+        real: 'Lệnh xóa sạch dữ liệu đang nằm trong bộ đệm (buffer/cache) để giải phóng hàng đợi.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M5 16h18"/><polyline points="17,10 23,16 17,22"/><line x1="27" y1="8" x2="27" y2="24"/></svg>'
+      },
+      deadlock: {
+        id: 'deadlock', name: 'Deadlock',
+        desc: 'Làm treo hệ thống đối thủ, buộc đối thủ mất lượt kế tiếp.',
+        real: 'Tình trạng các tiến trình khóa lẫn nhau khiến hệ thống bị đứng và không thể tiếp tục.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="7" y="14" width="18" height="13" rx="3"/><path d="M11 14V10a5 5 0 0 1 10 0v4"/><circle cx="16" cy="20" r="2" fill="currentColor"/></svg>'
+      },
+      bitflip: {
+        id: 'bitflip', name: 'Bit-Flip',
+        desc: 'Đảo trạng thái viên đạn hiện tại (đạn thật thành giả và ngược lại).',
+        real: 'Hiện tượng một bit dữ liệu bị lật trạng thái từ 0 sang 1 hoặc 1 sang 0 trong bộ nhớ.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M7 11h16l-4-4"/><path d="M25 21H9l4 4"/></svg>'
+      },
+      hijack: {
+        id: 'hijack', name: 'Hijack',
+        desc: 'Mở danh sách vật phẩm đối thủ đang có và cướp 1 món về thành của mình (vô hiệu hóa Virus nếu có).',
+        real: 'Hành vi chiếm đoạt phiên làm việc hoặc quyền kiểm soát tài nguyên của người dùng khác.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M6 22c0-6 4-10 10-10s10 4 10 10"/><path d="M16 12V5"/><polyline points="12,8 16,4 20,8"/></svg>'
+      },
+      backdoor: {
+        id: 'backdoor', name: 'Backdoor',
+        desc: 'Đọc log ẩn, tiết lộ vị trí và loại của một viên đạn ngẫu nhiên trong băng đạn.',
+        real: 'Cửa hậu bí mật cho phép truy cập sâu vào bên trong hệ thống mà bỏ qua bước xác thực.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="7" y="4" width="18" height="24" rx="2"/><circle cx="20" cy="16" r="1.8" fill="currentColor"/><path d="M12 16h4"/></svg>'
+      },
+      firewall: {
+        id: 'firewall', name: 'Firewall',
+        desc: 'Tạo lớp khiên chặn hoàn toàn 1 phát bắn đạn thật tiếp theo (tự hủy sau khi chặn hoặc hết lượt).',
+        real: 'Tường lửa kiểm soát và ngăn chặn các lưu lượng độc hại xâm nhập vào mạng hoặc thiết bị.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M16 4l10 4v8c0 6-4.5 10-10 12-5.5-2-10-6-10-12V8l10-4z" fill="rgba(93,178,232,0.28)"/></svg>'
+      },
+      shuffle: {
+        id: 'shuffle', name: 'Shuffle',
+        desc: 'Xáo trộn lại toàn bộ thứ tự các viên đạn còn lại trong băng đạn.',
+        real: 'Thuật toán hoán vị ngẫu nhiên thứ tự phần tử trong mảng dữ liệu để chống dự đoán.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M4 10h6l10 12h8"/><path d="M4 22h6l10-12h8"/><polyline points="24,7 28,10 24,13"/><polyline points="24,19 28,22 24,25"/></svg>'
+      },
+      backup: {
+        id: 'backup', name: 'Backup',
+        desc: 'Lưu lượng máu hiện tại; nếu bị bắn trúng ở lượt sau, tự động khôi phục lại lượng máu cũ.',
+        real: 'Sao lưu trạng thái dữ liệu để phục hồi hệ thống về điểm an toàn khi xảy ra sự cố.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M7 16a9 9 0 1 0 3-6.7L6 12"/><polyline points="6,6 6,12 12,12"/></svg>'
+      },
+      virus: {
+        id: 'virus', name: 'Virus',
+        desc: 'Gài mã độc vào 1 vật phẩm ngẫu nhiên của đối thủ; nếu đối thủ dùng vật phẩm đó sẽ mất 1 HP.',
+        real: 'Phần mềm độc hại tự bám vào tệp tin và kích hoạt phá hoại khi người dùng mở nó.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="16" cy="16" r="6" fill="rgba(255,42,42,0.3)"/><line x1="16" y1="4" x2="16" y2="10"/><line x1="16" y1="22" x2="16" y2="28"/><line x1="4" y1="16" x2="10" y2="16"/><line x1="22" y1="16" x2="28" y2="16"/></svg>'
+      },
+      forcequit: {
+        id: 'forcequit', name: 'Force Quit',
+        desc: 'Hủy bỏ toàn bộ số đạn còn lại trong băng hiện tại và lập tức nạp một băng đạn mới hoàn toàn.',
+        real: 'Lệnh buộc dừng ngay lập tức một tiến trình đang chạy và khởi tạo phiên làm việc mới.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.6"><rect x="5" y="5" width="22" height="22" rx="4"/><line x1="11" y1="11" x2="21" y2="21"/><line x1="21" y1="11" x2="11" y2="21"/></svg>'
+      },
+      bruteforce: {
+        id: 'bruteforce', name: 'Brute Force',
+        desc: 'Bắn liên tiếp 2 phát vào đối thủ trong cùng 1 lượt.',
+        real: 'Kỹ thuật tấn công thử dồn dập liên tiếp nhiều tổ hợp để phá vỡ mục tiêu nhanh chóng.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="11" cy="16" r="5"/><circle cx="21" cy="16" r="5"/><line x1="11" y1="7" x2="11" y2="11"/><line x1="21" y1="7" x2="21" y2="11"/></svg>'
+      },
+      syntaxerror: {
+        id: 'syntaxerror', name: 'Syntax Error',
+        desc: 'Hủy bỏ toàn bộ hiệu ứng đang kích hoạt của đối thủ (Firewall, Proxy, Backup, Overclock).',
+        real: 'Lỗi cú pháp trong mã nguồn khiến chương trình lập tức dừng và hủy tiến trình đang chạy.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><polyline points="10,10 4,16 10,22"/><polyline points="22,10 28,16 22,22"/><line x1="18" y1="8" x2="14" y2="24"/></svg>'
+      },
+      memoryleak: {
+        id: 'memoryleak', name: 'Memory Leak',
+        desc: 'Khiến đối thủ không thể nhận thêm vật phẩm mới ở đợt nạp đạn tiếp theo.',
+        real: 'Hiện tượng bộ nhớ không được giải phóng sau khi dùng, làm cạn tài nguyên cấp phát mới.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="6" y="7" width="20" height="12" rx="2"/><path d="M12 19v6c0 2 2 3 2 3s2-1 2-3v-6"/><path d="M20 19v4c0 1.5 1.5 2.5 1.5 2.5S23 24.5 23 23v-4"/></svg>'
+      },
+      proxy: {
+        id: 'proxy', name: 'Proxy',
+        desc: 'Nếu đối thủ bắn trúng bạn bằng đạn thật ở lượt kế tiếp, sát thương sẽ dội ngược lại đối thủ.',
+        real: 'Máy chủ trung gian đứng ra tiếp nhận và chuyển hướng lưu lượng mạng thay cho thiết bị gốc.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><circle cx="8" cy="16" r="4"/><circle cx="24" cy="16" r="4"/><path d="M12 16h8"/><polyline points="17,12 21,16 17,20"/></svg>'
+      },
+      encrypt: {
+        id: 'encrypt', name: 'Encrypt',
+        desc: 'Bảo vệ toàn bộ vật phẩm của bạn khỏi bị Hijack hoặc nhiễm Virus cho đến hết vòng nạp đạn.',
+        real: 'Quá trình mã hóa dữ liệu thành dạng mật mã để ngăn kẻ xấu đánh cắp hoặc chỉnh sửa.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="6" y="13" width="20" height="14" rx="3"/><path d="M10 13V9a6 6 0 0 1 12 0v4"/><path d="M13 20h6"/></svg>'
+      },
+      clone: {
+        id: 'clone', name: 'Clone',
+        desc: 'Nhân bản ngẫu nhiên 1 vật phẩm bất kỳ đang có trên bàn của bạn thành 2 cái.',
+        real: 'Thao tác sao chép chính xác toàn bộ dữ liệu hoặc kho mã nguồn thành một bản sao độc lập.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="5" y="11" width="14" height="16" rx="2"/><rect x="13" y="5" width="14" height="16" rx="2"/></svg>'
+      },
+      reroll: {
+        id: 'reroll', name: 'Reroll (F5)',
+        desc: 'Làm mới ngẫu nhiên toàn bộ vật phẩm hiện có trên bàn của bạn từ bộ trang bị.',
+        real: 'Phím tắt F5 dùng để tải lại trang và làm mới toàn bộ dữ liệu hiển thị hiện tại.',
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M25 16a9 9 0 1 1-2.6-6.4"/><polyline points="25,5 25,11 19,11"/></svg>'
+      },
+      rootaccess: {
+        id: 'rootaccess', name: 'Root Access',
+        desc: 'Cho phép bạn chọn trực tiếp 1 viên đạn bất kỳ trong băng đạn để nạp lên nòng và bắn ở lượt này.',
+        real: 'Đặc quyền quản trị cao nhất (UID=0) cho phép can thiệp và kiểm soát tuyệt đối toàn bộ hệ thống.',
+        secret: true,
+        svg: '<svg viewBox="0 0 32 32" fill="none" stroke="#4ad95b" stroke-width="2.4"><rect x="4" y="6" width="24" height="20" rx="3"/><polyline points="9,13 13,16 9,19"/><line x1="15" y1="19" x2="22" y2="19"/></svg>'
+      }
+    };
+
+    const SELECTABLE_ITEM_KEYS = Object.keys(ITEM_DEFS).filter(k => !ITEM_DEFS[k].secret);
+    const ALL_CODEX_KEYS = Object.keys(ITEM_DEFS);
+    const STAGE_HP = [3, 4, 6];
+    const STAGE_ROBOTS = ['uid1', 'uid2', 'uid3'];
+
+    /* ========================================================================
+       2. SOUND ENGINE
+       ======================================================================== */
+    class SoundEngine {
+      constructor() {
+        this.ctx = null;
+        this.muted = false;
+        this.ambientNodes = null;
+        this.radioTimer = null;
+        this.radioTrackIndex = -1;
+        this.radioStep = 0;
+        this.battleAudio = null;
+        this.battleYtIframe = null;
+        this.battleBgmPlaying = false;
+        this.battleBgmToken = 0;
+        this.customBattleBgmUrl = null;
+        this.customBattleBgmLoaded = this.loadCustomBgmFromDB();
+        this.radioTracks = [
+          { name: 'LO-FI BASEMENT 88.1 FM', tempo: 420, notes: [220, 261.6, 329.6, 293.7, 196, 246.9, 293.7, 261.6] },
+          { name: 'SYNTH NOIR 104.5 FM', tempo: 310, notes: [164.8, 196, 246.9, 329.6, 293.7, 246.9, 196, 146.8] },
+          { name: 'NIGHT TERMINAL 99.9 FM', tempo: 360, notes: [196, 233.1, 293.7, 349.2, 293.7, 233.1, 174.6, 196] }
+        ];
+      }
+
+      openBgmDB() {
+        return new Promise((resolve, reject) => {
+          if (!window.indexedDB) { reject(new Error('No IndexedDB')); return; }
+          const req = indexedDB.open('UnmanedChamberAudioDB', 1);
+          req.onupgradeneeded = () => {
+            const db = req.result;
+            if (!db.objectStoreNames.contains('tracks')) db.createObjectStore('tracks');
+          };
+          req.onsuccess = () => resolve(req.result);
+          req.onerror = () => reject(req.error);
+        });
+      }
+
+      async loadCustomBgmFromDB() {
+        try {
+          const db = await this.openBgmDB();
+          return await new Promise(resolve => {
+            const tx = db.transaction('tracks', 'readonly');
+            const req = tx.objectStore('tracks').get('battle_bgm');
+            req.onsuccess = () => {
+              if (req.result instanceof Blob) {
+                this.customBattleBgmUrl = URL.createObjectURL(req.result);
+              }
+              resolve(this.customBattleBgmUrl);
+            };
+            req.onerror = () => resolve(null);
+          });
+        } catch (e) {
+          return null;
+        }
+      }
+
+      async setCustomBattleBgm(file) {
+        if (!file) return;
+        if (this.customBattleBgmUrl) {
+          try { URL.revokeObjectURL(this.customBattleBgmUrl); } catch (e) {}
+        }
+        this.customBattleBgmUrl = URL.createObjectURL(file);
+        try {
+          const db = await this.openBgmDB();
+          const tx = db.transaction('tracks', 'readwrite');
+          tx.objectStore('tracks').put(file, 'battle_bgm');
+        } catch (e) {}
+        if (this.battleBgmPlaying) {
+          this.startBattleBgm();
+        }
+      }
+
+      init() {
+        try {
+          if (!this.ctx) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (AudioCtx) this.ctx = new AudioCtx();
+          }
+          if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+        } catch (e) {}
+      }
+
+      toggleMute() {
+        this.muted = !this.muted;
+        if (this.ambientNodes && this.ambientNodes.masterGain && this.ctx) {
+          const targetVol = this.muted ? 0 : (this.battleBgmPlaying ? 0.03 : 0.14);
+          this.ambientNodes.masterGain.gain.setTargetAtTime(targetVol, this.ctx.currentTime, 0.1);
+        }
+        this.syncBattleBgmMute();
+        return this.muted;
+      }
+
+      async startBattleBgm() {
+        this.stopBattleBgm();
+        this.battleBgmPlaying = true;
+        const token = ++this.battleBgmToken;
+        if (this.ambientNodes && this.ambientNodes.masterGain && this.ctx) {
+          this.ambientNodes.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.03, this.ctx.currentTime, 0.15);
+        }
+
+        try { await this.customBattleBgmLoaded; } catch (e) {}
+        if (!this.battleBgmPlaying || token !== this.battleBgmToken) return;
+
+        // Thứ tự ưu tiên:
+        // 1. File nhạc bạn vừa nạp qua nút 🎵 (tự lưu trong trình duyệt)
+        // 2. File ./file.mp3 (đúng tên tệp bạn gửi, đặt chung thư mục với index.html)
+        // 3. File ./enemy-approaching.mp3 (nếu bạn đổi tên)
+        // 4. Bản gốc chính thức trên YouTube (Toby Fox - Enemy Approaching) làm dự phòng
+        const sources = [];
+        if (this.customBattleBgmUrl) sources.push(this.customBattleBgmUrl);
+        sources.push('file.mp3', 'enemy-approaching.mp3');
+
+        const launchOfficialYouTube = () => {
+          if (!this.battleBgmPlaying || token !== this.battleBgmToken) return;
+          this.battleAudio = null;
+          const host = document.getElementById('battle-bgm-yt-host');
+          if (!host) return;
+          host.innerHTML = '';
+          const videoId = 'g6cK5c_59YQ'; // 009. Enemy Approaching (UNDERTALE Soundtrack) - Toby Fox (Official)
+          const iframe = document.createElement('iframe');
+          iframe.width = '1';
+          iframe.height = '1';
+          iframe.frameBorder = '0';
+          iframe.allow = 'autoplay; encrypted-media';
+          iframe.referrerPolicy = 'strict-origin-when-cross-origin';
+          iframe.src = `https://www.youtube.com/embed/${videoId}?autoplay=1&loop=1&playlist=${videoId}&enablejsapi=1&controls=0&disablekb=1&fs=0&playsinline=1&mute=${this.muted ? 1 : 0}`;
+          host.appendChild(iframe);
+          this.battleYtIframe = iframe;
+        };
+
+        const trySource = (idx) => {
+          if (!this.battleBgmPlaying || token !== this.battleBgmToken) return;
+          if (idx >= sources.length) {
+            launchOfficialYouTube();
+            return;
+          }
+          const audio = new Audio(sources[idx]);
+          audio.loop = true;
+          audio.volume = 0.62;
+          audio.muted = this.muted;
+          this.battleAudio = audio;
+
+          let advanced = false;
+          const next = () => {
+            if (advanced || !this.battleBgmPlaying || token !== this.battleBgmToken) return;
+            advanced = true;
+            try { audio.pause(); } catch (e) {}
+            trySource(idx + 1);
+          };
+
+          audio.addEventListener('error', next, { once: true });
+          const playPromise = audio.play();
+          if (playPromise && typeof playPromise.catch === 'function') {
+            playPromise.catch(next);
+          }
+        };
+
+        trySource(0);
+      }
+
+      syncBattleBgmMute() {
+        if (this.battleAudio) {
+          this.battleAudio.muted = this.muted;
+        }
+        if (this.battleYtIframe && this.battleYtIframe.contentWindow) {
+          try {
+            this.battleYtIframe.contentWindow.postMessage(
+              JSON.stringify({ event: 'command', func: this.muted ? 'mute' : 'unMute', args: '' }),
+              '*'
+            );
+          } catch (e) {}
+        }
+      }
+
+      stopBattleBgm() {
+        this.battleBgmPlaying = false;
+        this.battleBgmToken++;
+        if (this.battleAudio) {
+          try {
+            this.battleAudio.pause();
+            this.battleAudio.currentTime = 0;
+          } catch (e) {}
+          this.battleAudio = null;
+        }
+        const host = document.getElementById('battle-bgm-yt-host');
+        if (host) host.innerHTML = '';
+        this.battleYtIframe = null;
+        if (this.ambientNodes && this.ambientNodes.masterGain && this.ctx) {
+          this.ambientNodes.masterGain.gain.setTargetAtTime(this.muted ? 0 : 0.14, this.ctx.currentTime, 0.15);
+        }
+      }
+
+      createNoiseBuffer(duration = 1.0) {
+        const bufferSize = Math.floor(this.ctx.sampleRate * duration);
+        const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
+        const data = buffer.getChannelData(0);
+        for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+        return buffer;
+      }
+
+      startAmbience() {
+        this.init();
+        if (!this.ctx || this.ambientNodes) return;
+        try {
+          const now = this.ctx.currentTime;
+          const masterGain = this.ctx.createGain();
+          masterGain.gain.setValueAtTime(this.muted ? 0 : 0.14, now);
+          masterGain.connect(this.ctx.destination);
+
+          const osc = this.ctx.createOscillator();
+          osc.type = 'sawtooth'; osc.frequency.setValueAtTime(52, now);
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass'; filter.frequency.setValueAtTime(110, now);
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.32, now);
+          osc.connect(filter); filter.connect(gain); gain.connect(masterGain);
+          osc.start();
+
+          const noise = this.ctx.createBufferSource();
+          noise.buffer = this.createNoiseBuffer(2.5); noise.loop = true;
+          const nFilter = this.ctx.createBiquadFilter();
+          nFilter.type = 'bandpass'; nFilter.frequency.setValueAtTime(220, now);
+          const nGain = this.ctx.createGain();
+          nGain.gain.setValueAtTime(0.18, now);
+          noise.connect(nFilter); nFilter.connect(nGain); nGain.connect(masterGain);
+          noise.start();
+
+          this.ambientNodes = { masterGain, osc, noise };
+        } catch (e) {}
+      }
+
+      cycleRadio() {
+        this.init();
+        this.stopRadio();
+        this.radioTrackIndex = (this.radioTrackIndex + 1) % (this.radioTracks.length + 1);
+        if (this.radioTrackIndex === this.radioTracks.length) return '🔇 RADIO: ĐÃ TẮT';
+        const track = this.radioTracks[this.radioTrackIndex];
+        this.radioStep = 0;
+        this.playRadioNote(track);
+        this.radioTimer = setInterval(() => this.playRadioNote(track), track.tempo);
+        return `📻 ĐANG PHÁT: ${track.name}`;
+      }
+
+      playRadioNote(track) {
+        if (this.muted || !this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const freq = track.notes[this.radioStep % track.notes.length];
+          this.radioStep++;
+          const osc = this.ctx.createOscillator();
+          osc.type = 'triangle'; osc.frequency.setValueAtTime(freq, now);
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.08, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + (track.tempo / 1000) * 0.9);
+          osc.connect(gain); gain.connect(this.ctx.destination);
+          osc.start(now); osc.stop(now + (track.tempo / 1000));
+        } catch (e) {}
+      }
+
+      stopRadio() {
+        if (this.radioTimer) { clearInterval(this.radioTimer); this.radioTimer = null; }
+      }
+
+      playShotgunBlast(overclocked = false) {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const noise = this.ctx.createBufferSource();
+          noise.buffer = this.createNoiseBuffer(0.85);
+          const filter = this.ctx.createBiquadFilter();
+          filter.type = 'lowpass';
+          filter.frequency.setValueAtTime(overclocked ? 4200 : 3000, now);
+          filter.frequency.exponentialRampToValueAtTime(140, now + 0.6);
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(overclocked ? 0.95 : 0.78, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.68);
+          noise.connect(filter); filter.connect(gain); gain.connect(this.ctx.destination);
+          noise.start(now);
+
+          const punch = this.ctx.createOscillator();
+          punch.type = 'sine';
+          punch.frequency.setValueAtTime(overclocked ? 155 : 125, now);
+          punch.frequency.exponentialRampToValueAtTime(28, now + 0.3);
+          const pGain = this.ctx.createGain();
+          pGain.gain.setValueAtTime(0.85, now);
+          pGain.gain.exponentialRampToValueAtTime(0.001, now + 0.33);
+          punch.connect(pGain); pGain.connect(this.ctx.destination);
+          punch.start(now); punch.stop(now + 0.35);
+        } catch (e) {}
+      }
+
+      playBlankClick() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          osc.type = 'square';
+          osc.frequency.setValueAtTime(760, now);
+          osc.frequency.exponentialRampToValueAtTime(210, now + 0.06);
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.28, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.07);
+          osc.connect(gain); gain.connect(this.ctx.destination);
+          osc.start(now); osc.stop(now + 0.08);
+        } catch (e) {}
+      }
+
+      playPumpRack() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          [0, 0.13].forEach((delay, idx) => {
+            const noise = this.ctx.createBufferSource();
+            noise.buffer = this.createNoiseBuffer(0.09);
+            const filter = this.ctx.createBiquadFilter();
+            filter.type = 'bandpass';
+            filter.frequency.setValueAtTime(idx === 0 ? 1150 : 1550, now + delay);
+            const gain = this.ctx.createGain();
+            gain.gain.setValueAtTime(0.26, now + delay);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.08);
+            noise.connect(filter); filter.connect(gain); gain.connect(this.ctx.destination);
+            noise.start(now + delay);
+          });
+        } catch (e) {}
+      }
+
+      playItemUse() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          osc.type = 'triangle';
+          osc.frequency.setValueAtTime(420, now);
+          osc.frequency.exponentialRampToValueAtTime(680, now + 0.11);
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.18, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.14);
+          osc.connect(gain); gain.connect(this.ctx.destination);
+          osc.start(now); osc.stop(now + 0.15);
+        } catch (e) {}
+      }
+
+      playDialogueBlip() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          const osc = this.ctx.createOscillator();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(520, now);
+          osc.frequency.exponentialRampToValueAtTime(620, now + 0.05);
+          const gain = this.ctx.createGain();
+          gain.gain.setValueAtTime(0.09, now);
+          gain.gain.exponentialRampToValueAtTime(0.001, now + 0.06);
+          osc.connect(gain); gain.connect(this.ctx.destination);
+          osc.start(now); osc.stop(now + 0.07);
+        } catch (e) {}
+      }
+
+      playRootGlitch() {
+        if (this.muted) return;
+        this.init();
+        if (!this.ctx) return;
+        try {
+          const now = this.ctx.currentTime;
+          [0, 0.11, 0.22].forEach((delay, idx) => {
+            const osc = this.ctx.createOscillator();
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(220 + idx * 190, now + delay);
+            const gain = this.ctx.createGain();
+            gain.gain.setValueAtTime(0.14, now + delay);
+            gain.gain.exponentialRampToValueAtTime(0.001, now + delay + 0.09);
+            osc.connect(gain); gain.connect(this.ctx.destination);
+            osc.start(now + delay); osc.stop(now + delay + 0.1);
+          });
+        } catch (e) {}
+      }
+    }
+
+    /* ========================================================================
+       3. CANVAS 2D EFFECTS
+       ======================================================================== */
+    class CanvasFX {
+      constructor(canvas, viewportEl) {
+        this.canvas = canvas;
+        this.viewportEl = viewportEl;
+        this.ctx = canvas.getContext('2d');
+        this.dust = [];
+        this.particles = [];
+        this.shells = [];
+        this.raf = null;
+        this.resize();
+        window.addEventListener('resize', () => this.resize());
+        for (let i = 0; i < 40; i++) {
+          this.dust.push({
+            x: Math.random() * this.w, y: Math.random() * this.h,
+            r: Math.random() * 1.6 + 0.4,
+            vx: (Math.random() - 0.5) * 0.22, vy: -Math.random() * 0.18 - 0.04,
+            a: Math.random() * 0.35 + 0.08
+          });
+        }
+      }
+
+      resize() {
+        this.w = this.viewportEl.clientWidth || window.innerWidth;
+        this.h = this.viewportEl.clientHeight || window.innerHeight;
+        this.canvas.width = this.w;
+        this.canvas.height = this.h;
+      }
+
+      spawnBlood(xRatio, yRatio, count = 24) {
+        const cx = this.w * xRatio, cy = this.h * yRatio;
+        for (let i = 0; i < count; i++) {
+          const ang = Math.random() * Math.PI * 2;
+          const spd = Math.random() * 5.2 + 1.5;
+          this.particles.push({
+            x: cx, y: cy, vx: Math.cos(ang) * spd, vy: Math.sin(ang) * spd - 1.5,
+            r: Math.random() * 4.2 + 1.6, life: 1, decay: Math.random() * 0.02 + 0.014,
+            color: Math.random() > 0.3 ? '#b51a1a' : '#ff2a2a'
+          });
+        }
+      }
+
+      ejectShell(isLive) {
+        this.shells.push({
+          x: this.w * 0.52, y: this.h * 0.52,
+          vx: Math.random() * 3 + 2.8, vy: -(Math.random() * 4 + 3.5),
+          rot: 0, vrot: (Math.random() - 0.5) * 0.32, life: 1,
+          color: isLive ? '#d42424' : '#3d89bf'
+        });
+      }
+
+      start() {
+        if (this.raf) return;
+        const loop = () => { this.updateAndDraw(); this.raf = requestAnimationFrame(loop); };
+        this.raf = requestAnimationFrame(loop);
+      }
+
+      updateAndDraw() {
+        const ctx = this.ctx;
+        ctx.clearRect(0, 0, this.w, this.h);
+
+        for (const d of this.dust) {
+          d.x += d.vx; d.y += d.vy;
+          if (d.y < -4) { d.y = this.h + 4; d.x = Math.random() * this.w; }
+          if (d.x < -4) d.x = this.w + 4;
+          if (d.x > this.w + 4) d.x = -4;
+          ctx.fillStyle = `rgba(220,205,185,${d.a})`;
+          ctx.beginPath(); ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2); ctx.fill();
+        }
+
+        for (let i = this.shells.length - 1; i >= 0; i--) {
+          const s = this.shells[i];
+          s.x += s.vx; s.y += s.vy; s.vy += 0.28; s.rot += s.vrot; s.life -= 0.015;
+          if (s.life <= 0) { this.shells.splice(i, 1); continue; }
+          ctx.save(); ctx.globalAlpha = Math.max(0, s.life);
+          ctx.translate(s.x, s.y); ctx.rotate(s.rot);
+          ctx.fillStyle = s.color; ctx.fillRect(-5, -11, 10, 16);
+          ctx.fillStyle = '#c89e44'; ctx.fillRect(-5, 5, 10, 6);
+          ctx.restore();
+        }
+
+        for (let i = this.particles.length - 1; i >= 0; i--) {
+          const p = this.particles[i];
+          p.x += p.vx; p.y += p.vy; p.vy += 0.18; p.life -= p.decay;
+          if (p.life <= 0) { this.particles.splice(i, 1); continue; }
+          ctx.save(); ctx.globalAlpha = Math.max(0, p.life);
+          ctx.fillStyle = p.color;
+          ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+          ctx.restore();
+        }
+      }
+    }
+
+    /* ========================================================================
+       4. PHÒNG CHỜ 3D CEL-SHADED (PHÒNG RỘNG, ROBOT SAY, CHẬU CÂY, MÁY TÍNH & TỦ SÁCH GẦN QUẦY BAR)
+       ======================================================================== */
+    class Lobby3D {
+      constructor(container, hoverLabel, onInteract) {
+        this.container = container;
+        this.hoverLabel = hoverLabel;
+        this.onInteract = onInteract;
+        this.scene = null;
+        this.camera = null;
+        this.renderer = null;
+        this.raycaster = new THREE.Raycaster();
+        this.pointer = new THREE.Vector2();
+        this.interactables = [];
+        this.drunkRobotTorso = null;
+        this.active = false;
+        this.raf = null;
+
+        this.yaw = 0;
+        this.pitch = -0.05;
+        this.targetYaw = 0;
+        this.targetPitch = -0.05;
+        this.minYaw = -0.96;
+        this.maxYaw = 0.96;
+        this.cameraLocked = false;
+        this.isDragging = false;
+        this.lastX = 0;
+        this.lastY = 0;
+        this.panAnim = null;
+
+        this.boundResize = () => this.resize();
+      }
+
+      init() {
+        if (this.renderer) return;
+        const w = this.container.clientWidth || window.innerWidth;
+        const h = this.container.clientHeight || window.innerHeight;
+
+        this.scene = new THREE.Scene();
+        this.scene.background = new THREE.Color(0x1e2836);
+        this.scene.fog = new THREE.Fog(0x1e2836, 9.5, 22);
+
+        this.camera = new THREE.PerspectiveCamera(58, w / h, 0.1, 45);
+        this.camera.position.set(0, 1.68, 2.55);
+        this.camera.rotation.order = 'YXZ';
+
+        this.renderer = new THREE.WebGLRenderer({ antialias: true });
+        this.renderer.setSize(w, h);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.container.appendChild(this.renderer.domElement);
+
+        this.scene.add(new THREE.HemisphereLight(0xa4c3e8, 0x222933, 0.9));
+
+        const keyDir = new THREE.DirectionalLight(0xffeed6, 0.82);
+        keyDir.position.set(1.2, 4.4, 3.2);
+        this.scene.add(keyDir);
+
+        const barLamp = new THREE.PointLight(0xffc278, 1.15, 9.5);
+        barLamp.position.set(0, 2.85, -1.9);
+        this.scene.add(barLamp);
+
+        const pcGlow = new THREE.PointLight(0x7ac4ff, 0.65, 4.8);
+        pcGlow.position.set(-3.32, 1.35, -0.95);
+        this.scene.add(pcGlow);
+
+        this.buildRoom();
+        this.bindEvents();
+        window.addEventListener('resize', this.boundResize);
+      }
+
+      createFloorTileTexture() {
+        const c = document.createElement('canvas');
+        c.width = 512; c.height = 512;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#324457'; ctx.fillRect(0, 0, 512, 512);
+        const step = 64;
+        for (let y = 0; y < 512; y += step) {
+          for (let x = 0; x < 512; x += step) {
+            ctx.fillStyle = ((x / step + y / step) % 2 === 0) ? '#34475b' : '#2d3e50';
+            ctx.fillRect(x, y, step, step);
+          }
+        }
+        ctx.strokeStyle = '#1b2533'; ctx.lineWidth = 3;
+        for (let i = 0; i <= 512; i += step) {
+          ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
+          ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.wrapS = THREE.RepeatWrapping; tex.wrapT = THREE.RepeatWrapping;
+        tex.repeat.set(4, 4);
+        return tex;
+      }
+
+      createMonitorScreenTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 192;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#20496e'; ctx.fillRect(0, 0, 256, 192);
+        ctx.fillStyle = '#7ec4ff'; ctx.fillRect(8, 8, 240, 26);
+        ctx.fillStyle = '#102236'; ctx.font = 'bold 14px monospace';
+        ctx.fillText('LOADOUT.EXE', 18, 26);
+        ctx.fillStyle = '#b9e3ff'; ctx.font = '13px monospace';
+        ctx.fillText('> SLOTS: 5 MAX', 18, 62);
+        ctx.fillText('> CLICK TO EQUIP', 18, 88);
+        ctx.fillText('> STATUS: ONLINE', 18, 114);
+        for (let i = 0; i < 5; i++) {
+          ctx.strokeStyle = '#9cd4ff'; ctx.lineWidth = 2;
+          ctx.strokeRect(18 + i * 44, 134, 36, 36);
+        }
+        ctx.fillStyle = 'rgba(0,0,0,0.14)';
+        for (let y = 0; y < 192; y += 6) ctx.fillRect(0, y, 256, 2);
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      createKeyboardTexture() {
+        const c = document.createElement('canvas');
+        c.width = 256; c.height = 96;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#8fa6bd'; ctx.fillRect(0, 0, 256, 96);
+        ctx.fillStyle = '#d3e4f5'; ctx.strokeStyle = '#172230'; ctx.lineWidth = 2;
+        for (let r = 0; r < 4; r++) {
+          for (let col = 0; col < 12; col++) {
+            ctx.fillRect(10 + col * 20, 10 + r * 19, 16, 15);
+            ctx.strokeRect(10 + col * 20, 10 + r * 19, 16, 15);
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      createBackSignTexture() {
+        const c = document.createElement('canvas');
+        c.width = 384; c.height = 96;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#161e2b'; ctx.fillRect(0, 0, 384, 96);
+        ctx.strokeStyle = '#d99b26'; ctx.lineWidth = 5;
+        ctx.strokeRect(8, 8, 368, 80);
+        ctx.fillStyle = '#f5e6cc'; ctx.font = 'bold 28px monospace';
+        ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('UNMANED CHAMBER', 192, 50);
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      addOutlinedBox(w, h, d, color, pos, rotY = 0, parent = this.scene, rotZ = 0, rotX = 0) {
+        const geo = new THREE.BoxGeometry(w, h, d);
+        const mesh = new THREE.Mesh(geo, new THREE.MeshToonMaterial({ color }));
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.rotation.set(rotX, rotY, rotZ);
+        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo), new THREE.LineBasicMaterial({ color: 0x0d1117 })));
+        parent.add(mesh);
+        return mesh;
+      }
+
+      addOutlinedCylinder(rt, rb, h, segs, color, pos, parent = this.scene, threshold = 24) {
+        const geo = new THREE.CylinderGeometry(rt, rb, h, segs);
+        const mesh = new THREE.Mesh(geo, new THREE.MeshToonMaterial({ color }));
+        mesh.position.set(pos[0], pos[1], pos[2]);
+        mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geo, threshold), new THREE.LineBasicMaterial({ color: 0x0d1117 })));
+        parent.add(mesh);
+        return mesh;
+      }
+
+      addBottle(color, x, y, z, parent, scale = 1) {
+        const b = new THREE.Group();
+        this.addOutlinedCylinder(0.065 * scale, 0.068 * scale, 0.24 * scale, 10, color, [0, 0.12 * scale, 0], b);
+        this.addOutlinedCylinder(0.028 * scale, 0.065 * scale, 0.08 * scale, 10, color, [0, 0.28 * scale, 0], b);
+        this.addOutlinedCylinder(0.028 * scale, 0.028 * scale, 0.09 * scale, 10, color, [0, 0.36 * scale, 0], b);
+        this.addOutlinedCylinder(0.032 * scale, 0.032 * scale, 0.035 * scale, 10, 0x222730, [0, 0.42 * scale, 0], b);
+        this.addOutlinedBox(0.095 * scale, 0.09 * scale, 0.015 * scale, 0xe8e0cf, [0, 0.13 * scale, 0.062 * scale], 0, b);
+        b.position.set(x, y, z);
+        parent.add(b);
+        return b;
+      }
+
+      addPottedPlant(x, y, z, scale = 1, parent = this.scene) {
+        const g = new THREE.Group();
+        this.addOutlinedCylinder(0.24, 0.17, 0.36, 10, 0xb86646, [0, 0.18, 0], g);
+        this.addOutlinedCylinder(0.27, 0.25, 0.07, 10, 0xc97654, [0, 0.37, 0], g);
+        this.addOutlinedCylinder(0.22, 0.22, 0.03, 10, 0x3b281c, [0, 0.39, 0], g);
+        this.addOutlinedCylinder(0.032, 0.045, 0.56, 7, 0x5b422d, [0, 0.65, 0], g);
+
+        const leafPalette = [0x3d8b58, 0x4ca66b, 0x5dbd7a, 0x357a4c];
+        const leaves = [
+          { y: 0.72, r: 0.16, rotY: 0.2, tilt: 0.48, w: 0.18, h: 0.34, d: 0.05 },
+          { y: 0.74, r: 0.16, rotY: 1.8, tilt: 0.52, w: 0.18, h: 0.32, d: 0.05 },
+          { y: 0.75, r: 0.16, rotY: 3.4, tilt: 0.46, w: 0.17, h: 0.34, d: 0.05 },
+          { y: 0.73, r: 0.16, rotY: 5.0, tilt: 0.50, w: 0.18, h: 0.33, d: 0.05 },
+          { y: 0.96, r: 0.12, rotY: 0.9, tilt: 0.36, w: 0.15, h: 0.30, d: 0.045 },
+          { y: 0.98, r: 0.12, rotY: 2.5, tilt: 0.38, w: 0.15, h: 0.29, d: 0.045 },
+          { y: 0.97, r: 0.12, rotY: 4.1, tilt: 0.35, w: 0.14, h: 0.30, d: 0.045 },
+          { y: 1.00, r: 0.11, rotY: 5.6, tilt: 0.34, w: 0.15, h: 0.28, d: 0.045 }
+        ];
+        leaves.forEach((lf, i) => {
+          const holder = new THREE.Group();
+          holder.position.set(0, lf.y, 0);
+          holder.rotation.y = lf.rotY;
+          this.addOutlinedBox(lf.w, lf.h, lf.d, leafPalette[i % leafPalette.length], [0, lf.h * 0.45, lf.r], 0, holder, 0, lf.tilt);
+          g.add(holder);
+        });
+        this.addOutlinedCylinder(0.02, 0.11, 0.32, 7, 0x5dbd7a, [0, 1.14, 0], g);
+
+        g.position.set(x, y, z);
+        g.scale.setScalar(scale);
+        parent.add(g);
+        return g;
+      }
+
+      createPhoneKeypadTexture() {
+        const c = document.createElement('canvas');
+        c.width = 160; c.height = 128;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ece6d8';
+        ctx.fillRect(0, 0, 160, 128);
+        ctx.strokeStyle = '#171c24';
+        ctx.lineWidth = 4;
+        ctx.strokeRect(2, 2, 156, 124);
+        const keys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'];
+        for (let r = 0; r < 4; r++) {
+          for (let col = 0; col < 3; col++) {
+            const kx = 18 + col * 44;
+            const ky = 12 + r * 28;
+            ctx.fillStyle = '#2b3442';
+            ctx.fillRect(kx, ky, 34, 21);
+            ctx.strokeStyle = '#0d1117';
+            ctx.lineWidth = 2;
+            ctx.strokeRect(kx, ky, 34, 21);
+            ctx.fillStyle = '#f4f8fc';
+            ctx.font = 'bold 14px monospace';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(keys[r * 3 + col], kx + 17, ky + 11);
+          }
+        }
+        const tex = new THREE.CanvasTexture(c);
+        tex.needsUpdate = true;
+        return tex;
+      }
+
+      addStyrofoamBoxes(x, y, z, rotY = 0, parent = this.scene) {
+        const group = new THREE.Group();
+        group.position.set(x, y, z);
+        group.rotation.y = rotY;
+
+        const mainBox = new THREE.Group();
+        mainBox.position.set(0.18, 0, 0);
+        this.addOutlinedBox(0.88, 0.44, 0.62, 0xe8f0f7, [0, 0.22, 0], 0, mainBox);
+        this.addOutlinedBox(0.92, 0.11, 0.66, 0xf4f9fd, [0, 0.495, 0], 0, mainBox);
+        this.addOutlinedBox(0.88, 0.025, 0.63, 0xc7d7e6, [0, 0.44, 0], 0, mainBox);
+        this.addOutlinedBox(0.12, 0.115, 0.67, 0xd8b26e, [0, 0.496, 0], 0, mainBox);
+        this.addOutlinedBox(0.12, 0.14, 0.02, 0xd8b26e, [0, 0.37, 0.312], 0, mainBox);
+        this.addOutlinedBox(0.02, 0.07, 0.20, 0xc5d6e6, [-0.445, 0.30, 0], 0, mainBox);
+        this.addOutlinedBox(0.02, 0.07, 0.20, 0xc5d6e6, [0.445, 0.30, 0], 0, mainBox);
+        this.addOutlinedBox(0.22, 0.14, 0.015, 0xdf645c, [0.24, 0.22, 0.314], 0, mainBox);
+        group.add(mainBox);
+
+        const topBox = new THREE.Group();
+        topBox.position.set(0.12, 0.55, -0.02);
+        topBox.rotation.y = -0.14;
+        this.addOutlinedBox(0.56, 0.30, 0.44, 0xedf4fa, [0, 0.15, 0], 0, topBox);
+        this.addOutlinedBox(0.60, 0.08, 0.48, 0xf7fbff, [0, 0.34, 0], 0, topBox);
+        this.addOutlinedBox(0.09, 0.085, 0.49, 0xd8b26e, [0, 0.342, 0], 0, topBox);
+        group.add(topBox);
+
+        const sideBox = new THREE.Group();
+        sideBox.position.set(-0.62, 0, 0.04);
+        sideBox.rotation.y = 0.09;
+        this.addOutlinedBox(0.58, 0.38, 0.50, 0xe4edf5, [0, 0.19, 0], 0, sideBox);
+        this.addOutlinedBox(0.62, 0.09, 0.54, 0xf2f8fd, [0, 0.425, 0], 0, sideBox);
+        this.addOutlinedBox(0.10, 0.095, 0.55, 0xd8b26e, [0, 0.427, 0], 0, sideBox);
+        this.addOutlinedBox(0.18, 0.11, 0.015, 0x6ea8dc, [-0.12, 0.21, 0.254], 0, sideBox);
+        group.add(sideBox);
+
+        parent.add(group);
+        return group;
+      }
+
+      addTelephoneTable(x, y, z, rotY = 0, parent = this.scene) {
+        const group = new THREE.Group();
+        group.position.set(x, y, z);
+        group.rotation.y = rotY;
+
+        this.addOutlinedBox(0.96, 0.07, 0.64, 0x785137, [0, 0.785, 0], 0, group);
+        this.addOutlinedBox(0.84, 0.16, 0.54, 0x5c3c28, [0, 0.67, 0], 0, group);
+        this.addOutlinedBox(0.68, 0.11, 0.03, 0x6d4830, [0, 0.67, 0.278], 0, group);
+        const knob = this.addOutlinedCylinder(0.025, 0.025, 0.04, 8, 0xd9b15f, [0, 0.67, 0.305], group);
+        knob.rotation.x = Math.PI / 2;
+
+        [[-0.39, -0.24], [0.39, -0.24], [-0.39, 0.24], [0.39, 0.24]].forEach(([lx, lz]) => {
+          this.addOutlinedBox(0.07, 0.75, 0.07, 0x4c301f, [lx, 0.375, lz], 0, group);
+        });
+
+        this.addOutlinedBox(0.82, 0.05, 0.50, 0x5e3e2a, [0, 0.22, 0], 0, group);
+        this.addOutlinedBox(0.32, 0.07, 0.24, 0xdba948, [-0.14, 0.28, 0.02], 0.1, group);
+
+        const phone = new THREE.Group();
+        phone.position.set(-0.08, 0.82, -0.02);
+        phone.rotation.y = 0.08;
+
+        this.addOutlinedBox(0.34, 0.10, 0.30, 0xb83d46, [0, 0.05, 0], 0, phone);
+        this.addOutlinedBox(0.30, 0.09, 0.21, 0xc74852, [0, 0.115, 0.02], 0, phone, 0, 0.26);
+
+        const keypadPlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.21, 0.14),
+          new THREE.MeshBasicMaterial({ map: this.createPhoneKeypadTexture() })
+        );
+        keypadPlane.position.set(0, 0.165, 0.05);
+        keypadPlane.rotation.x = -Math.PI / 2 + 0.26;
+        phone.add(keypadPlane);
+
+        this.addOutlinedBox(0.04, 0.08, 0.05, 0x222833, [-0.10, 0.14, -0.09], 0, phone);
+        this.addOutlinedBox(0.04, 0.08, 0.05, 0x222833, [0.10, 0.14, -0.09], 0, phone);
+
+        this.addOutlinedBox(0.34, 0.052, 0.064, 0xc9424c, [0, 0.195, -0.09], 0, phone);
+        this.addOutlinedBox(0.09, 0.075, 0.08, 0xb83d46, [-0.175, 0.168, -0.09], 0, phone, 0.22);
+        this.addOutlinedBox(0.09, 0.075, 0.08, 0xb83d46, [0.175, 0.168, -0.09], 0, phone, -0.22);
+        this.addOutlinedBox(0.07, 0.02, 0.07, 0x222833, [-0.185, 0.128, -0.09], 0, phone, 0.22);
+        this.addOutlinedBox(0.07, 0.02, 0.07, 0x222833, [0.185, 0.128, -0.09], 0, phone, -0.22);
+
+        for (let i = 0; i < 4; i++) {
+          this.addOutlinedBox(0.04, 0.025, 0.04, 0x1f242e, [-0.20, 0.03 + i * 0.028, -0.02 - i * 0.015], 0.3, phone);
+        }
+
+        group.add(phone);
+
+        this.addOutlinedBox(0.20, 0.02, 0.24, 0xf2ebd9, [0.27, 0.83, 0.05], -0.14, group);
+        this.addOutlinedBox(0.025, 0.02, 0.18, 0x4580bd, [0.34, 0.85, 0.06], 0.28, group);
+
+        parent.add(group);
+        return group;
+      }
+
+      addSittingDrunkRobot(x, y, z, parent) {
+        const root = new THREE.Group();
+        root.position.set(x, y, z);
+        const parts = [];
+
+        parts.push(this.addOutlinedBox(0.40, 0.14, 0.32, 0x3b4a5e, [0, 0.08, 0.02], 0, root));
+        parts.push(this.addOutlinedBox(0.12, 0.12, 0.34, 0x55697f, [-0.13, 0.06, -0.18], 0, root));
+        parts.push(this.addOutlinedBox(0.12, 0.12, 0.34, 0x55697f, [0.13, 0.06, -0.18], 0, root));
+        parts.push(this.addOutlinedBox(0.11, 0.42, 0.12, 0x46586c, [-0.13, -0.18, -0.32], 0, root));
+        parts.push(this.addOutlinedBox(0.11, 0.42, 0.12, 0x46586c, [0.13, -0.18, -0.32], 0, root));
+        parts.push(this.addOutlinedBox(0.13, 0.08, 0.20, 0x2a3542, [-0.13, -0.41, -0.36], 0, root));
+        parts.push(this.addOutlinedBox(0.13, 0.08, 0.20, 0x2a3542, [0.13, -0.41, -0.36], 0, root));
+
+        const torsoGroup = new THREE.Group();
+        torsoGroup.position.set(0, 0.15, 0);
+        torsoGroup.rotation.set(-0.22, 0, 0.09);
+
+        parts.push(this.addOutlinedBox(0.48, 0.54, 0.30, 0x4b647d, [0, 0.28, 0], 0, torsoGroup));
+        parts.push(this.addOutlinedBox(0.32, 0.36, 0.06, 0x2e3f52, [0, 0.29, 0.16], 0, torsoGroup));
+        parts.push(this.addOutlinedBox(0.20, 0.04, 0.03, 0x1b2430, [0, 0.38, 0.195], 0, torsoGroup));
+        parts.push(this.addOutlinedBox(0.20, 0.04, 0.03, 0x1b2430, [0, 0.30, 0.195], 0, torsoGroup));
+        parts.push(this.addOutlinedBox(0.08, 0.06, 0.03, 0xd99b26, [0, 0.19, 0.195], 0, torsoGroup));
+
+        parts.push(this.addOutlinedBox(0.14, 0.16, 0.16, 0xc95b48, [-0.30, 0.45, -0.02], 0, torsoGroup));
+        parts.push(this.addOutlinedBox(0.14, 0.16, 0.16, 0xc95b48, [0.30, 0.45, -0.02], 0, torsoGroup));
+        parts.push(this.addOutlinedBox(0.11, 0.30, 0.12, 0x7c90a3, [-0.31, 0.26, -0.10], 0, torsoGroup, 0, 0.42));
+        parts.push(this.addOutlinedBox(0.11, 0.30, 0.12, 0x7c90a3, [0.31, 0.26, -0.10], 0, torsoGroup, 0, 0.42));
+        parts.push(this.addOutlinedBox(0.11, 0.11, 0.32, 0x6b7f92, [-0.26, 0.22, -0.32], -0.25, torsoGroup));
+        parts.push(this.addOutlinedBox(0.11, 0.11, 0.32, 0x6b7f92, [0.26, 0.22, -0.32], 0.25, torsoGroup));
+
+        parts.push(this.addOutlinedCylinder(0.07, 0.08, 0.10, 8, 0x2c3642, [0, 0.58, -0.02], torsoGroup));
+        parts.push(this.addOutlinedBox(0.36, 0.32, 0.34, 0x8aa1b5, [0, 0.76, -0.04], 0, torsoGroup, -0.12, -0.18));
+        parts.push(this.addOutlinedBox(0.24, 0.18, 0.04, 0x5c7287, [0, 0.76, 0.14], 0, torsoGroup, -0.12, -0.18));
+        const earL = this.addOutlinedCylinder(0.06, 0.06, 0.06, 8, 0xe0a143, [-0.20, 0.76, -0.04], torsoGroup);
+        earL.rotation.z = Math.PI / 2;
+        const earR = this.addOutlinedCylinder(0.06, 0.06, 0.06, 8, 0xe0a143, [0.20, 0.76, -0.04], torsoGroup);
+        earR.rotation.z = Math.PI / 2;
+        parts.push(earL, earR);
+        const antStem = this.addOutlinedCylinder(0.015, 0.015, 0.20, 6, 0x2b3440, [0.05, 0.99, -0.04], torsoGroup);
+        antStem.rotation.z = -0.38;
+        const antTip = this.addOutlinedBox(0.06, 0.06, 0.06, 0xe55b5b, [0.10, 1.09, -0.04], 0, torsoGroup);
+        parts.push(antStem, antTip);
+
+        root.add(torsoGroup);
+        parent.add(root);
+
+        this.drunkRobotTorso = torsoGroup;
+        parts.forEach(p => this.registerInteractable(p, 'drunk_robot', '🤖 Robot Khách — Bắt chuyện'));
+      }
+
+      registerInteractable(obj, type, label) {
+        obj.userData.interactType = type;
+        obj.userData.interactLabel = label;
+        this.interactables.push(obj);
+      }
+
+      buildRoom() {
+        const floor = new THREE.Mesh(
+          new THREE.PlaneGeometry(9.4, 9.2),
+          new THREE.MeshToonMaterial({ map: this.createFloorTileTexture() })
+        );
+        floor.rotation.x = -Math.PI / 2;
+        floor.position.set(0, 0, -0.4);
+        this.scene.add(floor);
+
+        this.addOutlinedBox(9.4, 4.3, 0.2, 0x354659, [0, 2.15, -4.2]);
+        this.addOutlinedBox(0.2, 4.3, 9.2, 0x2d3d50, [-4.6, 2.15, -0.4]);
+        this.addOutlinedBox(0.2, 4.3, 9.2, 0x2d3d50, [4.6, 2.15, -0.4]);
+        this.addOutlinedBox(9.4, 0.2, 9.2, 0x202a38, [0, 4.25, -0.4]);
+
+        this.addOutlinedBox(9.2, 0.18, 0.08, 0x1e2632, [0, 0.09, -4.08]);
+        this.addOutlinedBox(0.08, 0.18, 9.0, 0x1e2632, [-4.48, 0.09, -0.4]);
+        this.addOutlinedBox(0.08, 0.18, 9.0, 0x1e2632, [4.48, 0.09, -0.4]);
+
+        this.addOutlinedBox(3.7, 0.025, 1.55, 0x263245, [0, 0.013, -1.05]);
+        this.addOutlinedBox(3.42, 0.028, 1.28, 0x31435a, [0, 0.014, -1.05]);
+
+        this.addOutlinedCylinder(0.025, 0.025, 1.0, 8, 0x14181f, [0, 3.68, -2.25]);
+        this.addOutlinedCylinder(0.14, 0.42, 0.28, 12, 0x2e3b4c, [0, 3.12, -2.25]);
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.11, 10, 10), new THREE.MeshBasicMaterial({ color: 0xffdf99 }));
+        bulb.position.set(0, 2.98, -2.25);
+        this.scene.add(bulb);
+
+        const signFrame = this.addOutlinedBox(2.26, 0.62, 0.08, 0x222936, [0, 2.96, -4.05]);
+        const signFace = new THREE.Mesh(new THREE.PlaneGeometry(2.12, 0.52), new THREE.MeshBasicMaterial({ map: this.createBackSignTexture() }));
+        signFace.position.set(0, 0, 0.046);
+        signFrame.add(signFace);
+
+        [-2.0, 2.0].forEach((sx, sIdx) => {
+          this.addOutlinedBox(1.22, 0.08, 0.28, 0x523727, [sx, 1.98, -3.96]);
+          this.addOutlinedBox(0.08, 0.14, 0.22, 0x2c221d, [sx - 0.44, 1.88, -3.98]);
+          this.addOutlinedBox(0.08, 0.14, 0.22, 0x2c221d, [sx + 0.44, 1.88, -3.98]);
+          this.addBottle(sIdx === 0 ? 0x3b9c6e : 0xcf4d5e, sx - 0.34, 2.02, -3.96, this.scene, 0.88);
+          this.addBottle(0xd99b26, sx, 2.02, -3.96, this.scene, 0.94);
+          this.addBottle(sIdx === 0 ? 0x4b87c4 : 0x67ad74, sx + 0.34, 2.02, -3.96, this.scene, 0.82);
+        });
+
+        const barGroup = new THREE.Group();
+        this.addOutlinedBox(3.55, 1.06, 0.86, 0x593a28, [0, 0.53, -2.32], 0, barGroup);
+        [-1.12, -0.37, 0.37, 1.12].forEach(px => {
+          this.addOutlinedBox(0.62, 0.72, 0.05, 0x462d1f, [px, 0.54, -1.89], 0, barGroup);
+        });
+        this.addOutlinedBox(3.82, 0.12, 1.06, 0x7d5137, [0, 1.12, -2.32], 0, barGroup);
+        this.addOutlinedBox(3.38, 0.06, 0.06, 0xb8964f, [0, 0.18, -1.78], 0, barGroup);
+
+        [-1.18, 1.18].forEach(sx => {
+          this.addOutlinedCylinder(0.24, 0.24, 0.09, 12, 0x993e46, [sx, 0.72, -1.32], barGroup);
+          this.addOutlinedCylinder(0.04, 0.05, 0.70, 8, 0x262f3b, [sx, 0.35, -1.32], barGroup);
+          this.addOutlinedCylinder(0.21, 0.23, 0.04, 12, 0x3b4859, [sx, 0.02, -1.32], barGroup);
+        });
+
+        const tippedBottle = this.addBottle(0x3b9c6e, -1.42, 1.24, -2.14, barGroup, 0.90);
+        tippedBottle.rotation.z = -1.35;
+        tippedBottle.rotation.y = 0.4;
+        this.addBottle(0xd99b26, -0.92, 1.18, -2.42, barGroup, 0.88);
+        this.addBottle(0xcf4d5e, 0.92, 1.18, -2.44, barGroup, 0.90);
+        this.addOutlinedCylinder(0.065, 0.05, 0.14, 10, 0xd9a84e, [-1.10, 1.25, -2.02], barGroup);
+        this.addOutlinedCylinder(0.06, 0.045, 0.13, 10, 0xb9e3ff, [-0.66, 1.245, -2.14], barGroup);
+        this.scene.add(barGroup);
+
+        this.addSittingDrunkRobot(-1.18, 0.74, -1.32, this.scene);
+
+        const robotPlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(1.56, 1.32),
+          new THREE.MeshBasicMaterial({ map: createRobotCanvasTexture(), transparent: true, alphaTest: 0.1, side: THREE.DoubleSide })
+        );
+        robotPlane.position.set(0, 1.80, -3.02);
+        this.scene.add(robotPlane);
+        this.registerInteractable(robotPlane, 'robot', '🤖 Robot Bartender — Nói chuyện');
+
+        const radioGroup = new THREE.Group();
+        radioGroup.position.set(1.44, 1.18, -2.18);
+        radioGroup.rotation.y = -0.24;
+        const radioBody = this.addOutlinedBox(0.56, 0.31, 0.24, 0x3f5469, [0, 0.155, 0], 0, radioGroup);
+        const grille = this.addOutlinedBox(0.22, 0.21, 0.025, 0x263545, [-0.13, 0.155, 0.12], 0, radioGroup);
+        const dial = this.addOutlinedBox(0.21, 0.09, 0.025, 0x9fd2ff, [0.13, 0.20, 0.12], 0, radioGroup);
+        this.addOutlinedBox(0.018, 0.08, 0.032, 0xd9382e, [0.10, 0.20, 0.122], 0, radioGroup);
+        this.addOutlinedCylinder(0.032, 0.032, 0.03, 10, 0xd3e4f5, [0.08, 0.10, 0.125], radioGroup).rotation.x = Math.PI / 2;
+        this.addOutlinedCylinder(0.032, 0.032, 0.03, 10, 0xd3e4f5, [0.18, 0.10, 0.125], radioGroup).rotation.x = Math.PI / 2;
+        this.addOutlinedBox(0.32, 0.03, 0.04, 0x263545, [0, 0.34, 0], 0, radioGroup);
+        const ant = this.addOutlinedCylinder(0.008, 0.008, 0.34, 6, 0xc8d9ea, [-0.20, 0.44, -0.05], radioGroup);
+        ant.rotation.z = -0.32;
+        this.scene.add(radioGroup);
+        [radioBody, grille, dial].forEach(p => this.registerInteractable(p, 'radio', '📻 Radio — Đổi nhạc nền'));
+
+        const compGroup = new THREE.Group();
+        compGroup.position.set(-4.02, 0, -0.95);
+        compGroup.rotation.y = Math.PI / 2;
+
+        const deskTop = this.addOutlinedBox(1.72, 0.08, 0.90, 0x4c5f75, [0, 0.84, 0], 0, compGroup);
+        this.addOutlinedBox(0.42, 0.80, 0.78, 0x364659, [-0.58, 0.40, -0.02], 0, compGroup);
+        [0.62, 0.38, 0.15].forEach(dy => {
+          this.addOutlinedBox(0.36, 0.18, 0.03, 0x5d748d, [-0.58, dy, 0.38], 0, compGroup);
+          this.addOutlinedBox(0.10, 0.025, 0.03, 0xc6e2ff, [-0.58, dy, 0.40], 0, compGroup);
+        });
+        this.addOutlinedBox(0.08, 0.80, 0.78, 0x364659, [0.76, 0.40, -0.02], 0, compGroup);
+        this.addOutlinedBox(1.26, 0.42, 0.06, 0x2c394a, [0.09, 0.56, -0.34], 0, compGroup);
+
+        const pcTower = this.addOutlinedBox(0.28, 0.58, 0.52, 0x324152, [0.62, 1.17, -0.10], 0, compGroup);
+        this.addOutlinedBox(0.20, 0.06, 0.025, 0x5d748d, [0.62, 1.35, 0.165], 0, compGroup);
+        this.addOutlinedBox(0.20, 0.06, 0.025, 0x5d748d, [0.62, 1.26, 0.165], 0, compGroup);
+        this.addOutlinedBox(0.04, 0.04, 0.025, 0x4ad95b, [0.68, 1.00, 0.165], 0, compGroup);
+
+        this.addOutlinedBox(0.28, 0.09, 0.24, 0x52657a, [-0.08, 0.925, -0.12], 0, compGroup);
+        const monitor = this.addOutlinedBox(0.84, 0.66, 0.52, 0x677e96, [-0.08, 1.30, -0.12], 0, compGroup);
+        const screenFrame = this.addOutlinedBox(0.72, 0.54, 0.05, 0x222c3a, [-0.08, 1.31, 0.135], 0, compGroup);
+        const screenPlane = new THREE.Mesh(
+          new THREE.PlaneGeometry(0.64, 0.46),
+          new THREE.MeshBasicMaterial({ map: this.createMonitorScreenTexture() })
+        );
+        screenPlane.position.set(-0.08, 1.31, 0.163);
+        compGroup.add(screenPlane);
+        this.addOutlinedBox(0.035, 0.025, 0.025, 0x4ad95b, [0.22, 1.02, 0.15], 0, compGroup);
+
+        const kbGeo = new THREE.BoxGeometry(0.68, 0.045, 0.24);
+        const keyboard = new THREE.Mesh(kbGeo, new THREE.MeshToonMaterial({ map: this.createKeyboardTexture() }));
+        keyboard.position.set(-0.10, 0.903, 0.25);
+        keyboard.add(new THREE.LineSegments(new THREE.EdgesGeometry(kbGeo), new THREE.LineBasicMaterial({ color: 0x0d1117 })));
+        compGroup.add(keyboard);
+
+        this.addOutlinedBox(0.24, 0.014, 0.22, 0x263445, [0.42, 0.887, 0.25], 0, compGroup);
+        this.addOutlinedBox(0.085, 0.042, 0.12, 0xc2d8ee, [0.42, 0.912, 0.24], 0, compGroup);
+
+        this.addOutlinedCylinder(0.26, 0.26, 0.08, 12, 0x425b78, [-0.06, 0.50, 0.72], compGroup);
+        this.addOutlinedCylinder(0.04, 0.05, 0.46, 8, 0x1e2530, [-0.06, 0.24, 0.72], compGroup);
+
+        this.scene.add(compGroup);
+        [deskTop, pcTower, monitor, screenFrame, screenPlane, keyboard].forEach(obj => {
+          this.registerInteractable(obj, 'computer', '🖥️ Máy Tính — Chọn Trang Bị');
+        });
+
+        const shelfGroup = new THREE.Group();
+        shelfGroup.position.set(4.18, 0, -0.95);
+        shelfGroup.rotation.y = -Math.PI / 2;
+
+        const shelfParts = [];
+        shelfParts.push(this.addOutlinedBox(0.09, 2.38, 0.52, 0x5c3e2b, [-0.78, 1.19, 0], 0, shelfGroup));
+        shelfParts.push(this.addOutlinedBox(0.09, 2.38, 0.52, 0x5c3e2b, [0.78, 1.19, 0], 0, shelfGroup));
+        shelfParts.push(this.addOutlinedBox(1.56, 2.30, 0.05, 0x3b2619, [0, 1.17, -0.235], 0, shelfGroup));
+        shelfParts.push(this.addOutlinedBox(1.65, 0.16, 0.54, 0x4a3121, [0, 0.08, 0], 0, shelfGroup));
+        shelfParts.push(this.addOutlinedBox(1.70, 0.11, 0.58, 0x6b4933, [0, 2.39, 0.01], 0, shelfGroup));
+
+        [0.64, 1.18, 1.72].forEach(sy => {
+          shelfParts.push(this.addOutlinedBox(1.50, 0.07, 0.48, 0x664530, [0, sy, 0.01], 0, shelfGroup));
+        });
+
+        const bookPalette = [0xc94f4f, 0x4f8cc9, 0x5cae6f, 0xdba948, 0x9161b8, 0xd9784a, 0x4ea6a6, 0xcc5f88];
+        [0.16, 0.675, 1.215, 1.755].forEach((baseY, rowIdx) => {
+          let bx = -0.64, count = 0;
+          while (bx < 0.58 && count < 8) {
+            const bw = 0.095 + ((rowIdx + count) % 3) * 0.025;
+            const bh = 0.30 + ((rowIdx * 2 + count) % 4) * 0.036;
+            const bd = 0.28 + (count % 2) * 0.05;
+            const lean = (count === 5 && rowIdx % 2 === 1) ? -0.18 : 0;
+            const bColor = bookPalette[(rowIdx * 3 + count) % bookPalette.length];
+            shelfParts.push(this.addOutlinedBox(bw, bh, bd, bColor, [bx + bw / 2, baseY + bh / 2, 0.04], 0, shelfGroup, lean));
+            bx += bw + 0.038 + (lean !== 0 ? 0.06 : 0);
+            count++;
+          }
+        });
+
+        shelfParts.push(this.addOutlinedBox(0.38, 0.08, 0.28, 0x4f8cc9, [-0.42, 2.485, 0.02], 0.14, shelfGroup));
+        shelfParts.push(this.addOutlinedBox(0.34, 0.07, 0.24, 0xc94f4f, [-0.42, 2.56, 0.02], -0.12, shelfGroup));
+        this.addOutlinedCylinder(0.11, 0.08, 0.18, 8, 0xc4724f, [0.46, 2.535, 0.02], shelfGroup);
+        this.addOutlinedCylinder(0.14, 0.05, 0.22, 8, 0x4e9e68, [0.46, 2.71, 0.02], shelfGroup);
+
+        this.scene.add(shelfGroup);
+        shelfParts.forEach(part => this.registerInteractable(part, 'bookshelf', '📚 Tủ Sách — Xem Vật Phẩm'));
+
+        this.addPottedPlant(-3.88, 0, -3.50, 1.15, this.scene);
+        this.addPottedPlant(3.88, 0, -3.50, 1.15, this.scene);
+        this.addStyrofoamBoxes(-4.08, 0, 1.02, Math.PI / 2, this.scene);
+        this.addTelephoneTable(4.08, 0, 1.00, -Math.PI / 2, this.scene);
+      }
+
+      setLocked(locked) {
+        this.cameraLocked = locked;
+        if (locked) {
+          this.isDragging = false;
+          this.container.classList.remove('dragging', 'pointer');
+          this.hoverLabel.classList.add('hidden');
+        }
+      }
+
+      lookAtAngle(yaw, pitch = -0.05, duration = 0) {
+        if (duration <= 0) {
+          this.panAnim = null;
+          this.yaw = yaw; this.pitch = pitch;
+          this.targetYaw = yaw; this.targetPitch = pitch;
+          return Promise.resolve();
+        }
+        return new Promise(resolve => {
+          this.panAnim = {
+            startYaw: this.yaw, startPitch: this.pitch,
+            endYaw: yaw, endPitch: pitch,
+            startTime: performance.now(), duration, resolve
+          };
+        });
+      }
+
+      getHit(clientX, clientY) {
+        const rect = this.renderer.domElement.getBoundingClientRect();
+        this.pointer.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+        this.pointer.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+        this.raycaster.setFromCamera(this.pointer, this.camera);
+        const hits = this.raycaster.intersectObjects(this.interactables, false);
+        return hits.length > 0 ? hits[0].object : null;
+      }
+
+      bindEvents() {
+        const el = this.container;
+        el.addEventListener('contextmenu', e => e.preventDefault());
+
+        el.addEventListener('pointerdown', e => {
+          if (!this.active || this.cameraLocked) return;
+          if (e.button === 2) {
+            this.isDragging = true;
+            this.lastX = e.clientX; this.lastY = e.clientY;
+            el.classList.add('dragging');
+          } else if (e.button === 0) {
+            const hit = this.getHit(e.clientX, e.clientY);
+            if (hit && hit.userData.interactType) this.onInteract(hit.userData.interactType);
+          }
+        });
+
+        window.addEventListener('pointermove', e => {
+          if (!this.active) return;
+          if (this.cameraLocked) { this.hoverLabel.classList.add('hidden'); return; }
+          if (this.isDragging) {
+            const dx = e.clientX - this.lastX;
+            const dy = e.clientY - this.lastY;
+            this.lastX = e.clientX; this.lastY = e.clientY;
+            this.targetYaw = Math.max(this.minYaw, Math.min(this.maxYaw, this.targetYaw - dx * 0.0042));
+            this.targetPitch = Math.max(-0.30, Math.min(0.24, this.targetPitch - dy * 0.0032));
+            this.hoverLabel.classList.add('hidden');
+          } else {
+            const hit = this.getHit(e.clientX, e.clientY);
+            if (hit && hit.userData.interactLabel) {
+              el.classList.add('pointer');
+              const rect = el.getBoundingClientRect();
+              this.hoverLabel.textContent = hit.userData.interactLabel;
+              this.hoverLabel.style.left = `${e.clientX - rect.left}px`;
+              this.hoverLabel.style.top = `${e.clientY - rect.top}px`;
+              this.hoverLabel.classList.remove('hidden');
+            } else {
+              el.classList.remove('pointer');
+              this.hoverLabel.classList.add('hidden');
+            }
+          }
+        });
+
+        window.addEventListener('pointerup', () => {
+          this.isDragging = false;
+          el.classList.remove('dragging');
+        });
+      }
+
+      resize() {
+        if (!this.renderer || !this.camera) return;
+        const w = this.container.clientWidth || window.innerWidth;
+        const h = this.container.clientHeight || window.innerHeight;
+        this.camera.aspect = w / h;
+        this.camera.updateProjectionMatrix();
+        this.renderer.setSize(w, h);
+      }
+
+      start() {
+        this.init();
+        this.resize();
+        this.active = true;
+        if (this.raf) return;
+        const tick = (now) => {
+          if (!this.active) { this.raf = null; return; }
+          if (this.drunkRobotTorso) {
+            this.drunkRobotTorso.rotation.z = 0.09 + Math.sin(now * 0.0014) * 0.04;
+            this.drunkRobotTorso.rotation.x = -0.22 + Math.cos(now * 0.001) * 0.025;
+          }
+          if (this.panAnim) {
+            const t = Math.min(1, (now - this.panAnim.startTime) / this.panAnim.duration);
+            const ease = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+            this.yaw = this.panAnim.startYaw + (this.panAnim.endYaw - this.panAnim.startYaw) * ease;
+            this.pitch = this.panAnim.startPitch + (this.panAnim.endPitch - this.panAnim.startPitch) * ease;
+            this.targetYaw = this.yaw; this.targetPitch = this.pitch;
+            if (t >= 1) { const done = this.panAnim.resolve; this.panAnim = null; done(); }
+          } else {
+            this.yaw += (this.targetYaw - this.yaw) * 0.14;
+            this.pitch += (this.targetPitch - this.pitch) * 0.14;
+          }
+          this.camera.rotation.y = this.yaw;
+          this.camera.rotation.x = this.pitch;
+          this.renderer.render(this.scene, this.camera);
+          this.raf = requestAnimationFrame(tick);
+        };
+        this.raf = requestAnimationFrame(tick);
+      }
+
+      stop() {
+        this.active = false;
+        this.hoverLabel.classList.add('hidden');
+        if (this.raf) { cancelAnimationFrame(this.raf); this.raf = null; }
+      }
+    }
+
+    /* ========================================================================
+       5. LOGIC GAME CHÍNH — UNMANED CHAMBER
+       ======================================================================== */
+    class BuckshotGame {
+      constructor() {
+        this.viewport = document.getElementById('game-viewport');
+        this.sound = new SoundEngine();
+        this.fx = new CanvasFX(document.getElementById('fx-canvas'), this.viewport);
+        this.fx.start();
+
+        this.lobby3d = new Lobby3D(
+          document.getElementById('lobby-canvas-wrap'),
+          document.getElementById('lobby-hover-label'),
+          (type) => this.handleLobbyInteract(type)
+        );
+
+        this.playerLoadout = [];
+        this.matchPlayerPool = [];
+        this.matchDealerPool = [];
+        this.codexIndex = 0;
+        this.radioToastTimer = null;
+        this.inspectTimer = null;
+        this.inspectFadeTimer = null;
+
+        this.tutorialMode = false;
+        this.tutorialCompleted = false;
+        this.stage = 1;
+        this.round = 1;
+        this.chamber = [];
+        this.turn = 'player';
+        this.isBusy = false;
+        this.gameOver = false;
+        this.matchToken = 0;
+        this.dealerKnownShell = null;
+        this.dealerKnownIndices = {};
+
+        this.player = this.makeFighterState(3);
+        this.dealer = this.makeFighterState(3);
+
+        this.dialogueQueue = [];
+        this.dialogueIdx = 0;
+        this.dialogueResolve = null;
+
+        this.cacheDOM();
+        this.bindUI();
+      }
+
+      makeFighterState(hp) {
+        return {
+          hp, maxHp: hp, items: [],
+          overclock: false, skipNextTurn: false,
+          firewall: false, proxy: false, backupHp: null,
+          encrypted: false, memoryLeakNext: false
+        };
+      }
+
+      cacheDOM() {
+        this.menuScreen = document.getElementById('menu-screen');
+        this.lobbyScreen = document.getElementById('lobby-screen');
+        this.gameScreen = document.getElementById('game-screen');
+        this.endScreen = document.getElementById('end-screen');
+
+        this.tutorialPromptModal = document.getElementById('tutorial-prompt-modal');
+        this.lobbyHint = document.getElementById('lobby-hint');
+        this.radioToast = document.getElementById('radio-toast');
+
+        this.barModal = document.getElementById('bar-modal');
+        this.barLoadoutPreview = document.getElementById('bar-loadout-preview');
+        this.computerModal = document.getElementById('computer-modal');
+        this.loadoutSlots = document.getElementById('loadout-slots');
+        this.loadoutPool = document.getElementById('loadout-pool');
+        this.codexModal = document.getElementById('codex-modal');
+
+        this.stageIndicator = document.getElementById('stage-indicator');
+        this.turnBanner = document.getElementById('turn-banner');
+        this.actionToast = document.getElementById('action-toast');
+        this.shellsRemainingNum = document.getElementById('shells-remaining-num');
+        this.battleBgmLabel = document.getElementById('battle-bgm-label');
+        this.battleBgmFileInput = document.getElementById('battle-bgm-file-input');
+
+        this.playerHpBlocks = document.getElementById('player-hp-blocks');
+        this.playerHpText = document.getElementById('player-hp-text');
+        this.playerStatus = document.getElementById('player-status');
+        this.dealerHpBlocks = document.getElementById('dealer-hp-blocks');
+        this.dealerHpText = document.getElementById('dealer-hp-text');
+        this.dealerStatus = document.getElementById('dealer-status');
+
+        this.dealerTarget = document.getElementById('dealer-target');
+        this.dealerRobotVisual = document.getElementById('dealer-robot-visual');
+        this.dealerItemsEl = document.getElementById('dealer-items');
+        this.playerItemsEl = document.getElementById('player-items');
+        this.shotgunEl = document.getElementById('shotgun');
+        this.muzzleFlashEl = document.getElementById('sg-muzzle-flash');
+        this.btnShootSelf = document.getElementById('btn-shoot-self');
+
+        this.chamberPreview = document.getElementById('chamber-preview');
+        this.previewTitle = document.getElementById('preview-title');
+        this.previewShells = document.getElementById('preview-shells');
+        this.magReveal = document.getElementById('magnifier-reveal');
+        this.magShellIcon = document.getElementById('mag-shell-icon');
+        this.magValue = document.getElementById('mag-value');
+
+        this.itemTooltip = document.getElementById('item-tooltip');
+        this.itemTooltipIcon = document.getElementById('item-tooltip-icon');
+        this.itemTooltipName = document.getElementById('item-tooltip-name');
+        this.itemTooltipVirus = document.getElementById('item-tooltip-virus');
+        this.itemTooltipDesc = document.getElementById('item-tooltip-desc');
+
+        this.pickerEl = document.getElementById('in-game-picker');
+        this.pickerTitle = document.getElementById('picker-title');
+        this.pickerGrid = document.getElementById('picker-grid');
+        this.pickerCancel = document.getElementById('picker-cancel');
+
+        this.rootOverlay = document.getElementById('root-access-overlay');
+        this.rootTerminal = document.getElementById('root-terminal');
+        this.stageOverlay = document.getElementById('stage-overlay');
+        this.stageBigTitle = document.getElementById('stage-big-title');
+        this.stageBigSub = document.getElementById('stage-big-sub');
+
+        this.endBox = document.getElementById('end-box');
+        this.endTitle = document.getElementById('end-title');
+        this.endSubtitle = document.getElementById('end-subtitle');
+        this.vignetteEl = document.getElementById('vignette-overlay');
+        this.damageFlashEl = document.getElementById('damage-flash');
+
+        this.btnExitTutorial = document.getElementById('btn-exit-tutorial');
+        this.btnGameCodex = document.getElementById('btn-game-codex');
+        this.btnSubtitleExitTut = document.getElementById('btn-subtitle-exit-tut');
+
+        this.subtitleBackdrop = document.getElementById('subtitle-backdrop');
+        this.subtitleBox = document.getElementById('subtitle-box');
+        this.subtitleSpeaker = document.getElementById('subtitle-speaker');
+        this.subtitleText = document.getElementById('subtitle-text');
+        this.subtitleNextBtn = document.getElementById('subtitle-next-btn');
+      }
+
+      bindUI() {
+        document.getElementById('btn-start').addEventListener('click', () => {
+          this.sound.startAmbience();
+          this.tutorialPromptModal.classList.remove('hidden');
+        });
+
+        document.getElementById('btn-tut-yes').addEventListener('click', () => {
+          this.tutorialPromptModal.classList.add('hidden');
+          this.startTutorialIntro();
+        });
+
+        document.getElementById('btn-tut-no').addEventListener('click', () => {
+          this.tutorialPromptModal.classList.add('hidden');
+          this.tutorialMode = false;
+          this.tutorialCompleted = true;
+          this.enterLobby(false);
+        });
+
+        document.getElementById('btn-lobby-menu').addEventListener('click', () => this.goToTitleScreen());
+        document.getElementById('btn-confirm-match').addEventListener('click', () => {
+          this.barModal.classList.add('hidden');
+          this.startMatch(false);
+        });
+
+        document.querySelectorAll('[data-close-modal]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            document.getElementById(btn.dataset.closeModal).classList.add('hidden');
+          });
+        });
+
+        document.getElementById('btn-codex-prev').addEventListener('click', () => {
+          this.codexIndex = (this.codexIndex - 1 + ALL_CODEX_KEYS.length) % ALL_CODEX_KEYS.length;
+          this.renderCodexPage();
+        });
+        document.getElementById('btn-codex-next').addEventListener('click', () => {
+          this.codexIndex = (this.codexIndex + 1) % ALL_CODEX_KEYS.length;
+          this.renderCodexPage();
+        });
+
+        document.getElementById('btn-game-menu').addEventListener('click', () => this.returnToLobbyFromGame());
+        document.getElementById('btn-end-menu').addEventListener('click', () => this.returnToLobbyFromGame());
+        document.getElementById('btn-restart').addEventListener('click', () => this.startMatch(this.tutorialMode));
+
+        this.btnExitTutorial.addEventListener('click', () => this.exitTutorialMode());
+        this.btnSubtitleExitTut.addEventListener('click', (e) => { e.stopPropagation(); this.exitTutorialMode(); });
+        this.btnGameCodex.addEventListener('click', () => {
+          this.sound.playItemUse();
+          this.renderCodexPage();
+          this.codexModal.classList.remove('hidden');
+        });
+
+        document.getElementById('btn-game-bgm-upload').addEventListener('click', () => {
+          this.battleBgmFileInput.value = '';
+          this.battleBgmFileInput.click();
+        });
+        this.battleBgmFileInput.addEventListener('change', async (e) => {
+          const file = e.target.files && e.target.files[0];
+          if (!file) return;
+          await this.sound.setCustomBattleBgm(file);
+          this.setToast(`🎵 Đã nạp và lưu nhạc trận đấu: ${file.name}`);
+        });
+
+        document.getElementById('btn-game-mute').addEventListener('click', (e) => {
+          const muted = this.sound.toggleMute();
+          e.currentTarget.textContent = muted ? '🔇' : '🔊';
+        });
+
+        this.dealerTarget.addEventListener('click', () => {
+          if (this.turn === 'player' && !this.isBusy && !this.gameOver) this.handleShot('player', 'dealer');
+        });
+        this.btnShootSelf.addEventListener('click', () => {
+          if (this.turn === 'player' && !this.isBusy && !this.gameOver) this.handleShot('player', 'player');
+        });
+
+        const advance = () => this.advanceDialogue();
+        this.subtitleBox.addEventListener('click', advance);
+        this.subtitleNextBtn.addEventListener('click', (e) => { e.stopPropagation(); advance(); });
+      }
+
+      /* ================= HỆ THỐNG PHỤ ĐỀ ================= */
+      showSubtitles(lines) {
+        return new Promise(resolve => {
+          this.dialogueQueue = lines;
+          this.dialogueIdx = 0;
+          this.dialogueResolve = resolve;
+          this.renderCurrentSubtitle();
+          this.subtitleBackdrop.classList.remove('hidden');
+        });
+      }
+
+      renderCurrentSubtitle() {
+        const total = this.dialogueQueue.length;
+        const entry = this.dialogueQueue[this.dialogueIdx];
+        if (typeof entry === 'string') {
+          this.subtitleSpeaker.textContent = '🤖 ROBOT BARTENDER';
+          this.subtitleText.textContent = entry;
+        } else {
+          this.subtitleSpeaker.textContent = entry.speaker || '🤖 ROBOT BARTENDER';
+          this.subtitleText.textContent = entry.text || '';
+        }
+        this.subtitleNextBtn.textContent = this.dialogueIdx < total - 1 ? 'TIẾP TỤC ▶' : 'XONG ✓';
+        this.btnSubtitleExitTut.classList.toggle('hidden', !this.tutorialMode);
+        this.sound.playDialogueBlip();
+      }
+
+      advanceDialogue() {
+        if (!this.dialogueResolve) return;
+        this.dialogueIdx++;
+        if (this.dialogueIdx < this.dialogueQueue.length) {
+          this.renderCurrentSubtitle();
+        } else {
+          this.subtitleBackdrop.classList.add('hidden');
+          const done = this.dialogueResolve;
+          this.dialogueResolve = null;
+          done();
+        }
+      }
+
+      /* ================= ĐIỀU HƯỚNG SCREEN & LOBBY ================= */
+      showScreen(screenEl) {
+        [this.menuScreen, this.lobbyScreen, this.gameScreen, this.endScreen].forEach(s => s.classList.remove('active'));
+        screenEl.classList.add('active');
+        this.viewport.classList.toggle('in-lobby', screenEl === this.lobbyScreen);
+      }
+
+      stopBattleMusicUI() {
+        this.sound.stopBattleBgm();
+        this.battleBgmLabel.classList.add('hidden');
+      }
+
+      goToTitleScreen() {
+        this.matchToken++;
+        this.lobby3d.stop();
+        this.sound.stopRadio();
+        this.stopBattleMusicUI();
+        this.subtitleBackdrop.classList.add('hidden');
+        this.dialogueResolve = null;
+        this.barModal.classList.add('hidden');
+        this.computerModal.classList.add('hidden');
+        this.codexModal.classList.add('hidden');
+        this.showScreen(this.menuScreen);
+      }
+
+      returnToLobbyFromGame() {
+        this.matchToken++;
+        this.isBusy = false;
+        this.gameOver = true;
+        this.tutorialMode = false;
+        this.stopBattleMusicUI();
+        this.clearInspectPopup();
+        this.subtitleBackdrop.classList.add('hidden');
+        this.dialogueResolve = null;
+        this.hideItemTooltip();
+        this.pickerEl.classList.add('hidden');
+        this.rootOverlay.classList.add('hidden');
+        this.stageOverlay.classList.add('hidden');
+        this.chamberPreview.classList.add('hidden');
+        this.codexModal.classList.add('hidden');
+        this.btnExitTutorial.classList.add('hidden');
+        this.enterLobby(false);
+      }
+
+      exitTutorialMode() {
+        this.matchToken++;
+        this.tutorialMode = false;
+        this.tutorialCompleted = true;
+        this.isBusy = false;
+        this.gameOver = true;
+        this.stopBattleMusicUI();
+        this.clearInspectPopup();
+        this.subtitleBackdrop.classList.add('hidden');
+        this.dialogueResolve = null;
+        this.hideItemTooltip();
+        this.pickerEl.classList.add('hidden');
+        this.rootOverlay.classList.add('hidden');
+        this.stageOverlay.classList.add('hidden');
+        this.chamberPreview.classList.add('hidden');
+        this.codexModal.classList.add('hidden');
+        this.btnExitTutorial.classList.add('hidden');
+        this.btnSubtitleExitTut.classList.add('hidden');
+        this.enterLobby(false);
+        this.lobby3d.lookAtAngle(0, -0.05, 0);
+      }
+
+      clearInspectPopup() {
+        clearTimeout(this.inspectTimer);
+        clearTimeout(this.inspectFadeTimer);
+        this.magReveal.classList.remove('fade-out');
+        this.magReveal.classList.add('hidden');
+      }
+
+      showInspectPopup(shellType) {
+        this.clearInspectPopup();
+        this.magShellIcon.className = 'shell-icon ' + shellType;
+        this.magValue.className = 'mag-value ' + shellType;
+        this.magValue.textContent = shellType === 'live' ? 'ĐẠN THẬT' : 'ĐẠN GIẢ';
+        this.magReveal.classList.remove('hidden', 'fade-out');
+        this.inspectFadeTimer = setTimeout(() => this.magReveal.classList.add('fade-out'), 2300);
+        this.inspectTimer = setTimeout(() => {
+          this.magReveal.classList.add('hidden');
+          this.magReveal.classList.remove('fade-out');
+        }, 2800);
+      }
+
+      enterLobby(lockCamera = false) {
+        this.showScreen(this.lobbyScreen);
+        this.lobby3d.start();
+        this.lobby3d.setLocked(lockCamera);
+        this.lobbyHint.classList.toggle('hidden', lockCamera);
+      }
+
+      async startTutorialIntro() {
+        this.tutorialMode = true;
+        this.enterLobby(true);
+        await this.lobby3d.lookAtAngle(0, -0.05, 0);
+        await this.sleep(300);
+        await this.showSubtitles([
+          'Chào người bạn mới, bạn là người mới ở đây à',
+          'Để tôi hướng dẫn bạn cách chơi nhé'
+        ]);
+        if (!this.tutorialMode) return;
+        this.startMatch(true);
+      }
+
+      async playTutorialOutro() {
+        this.tutorialMode = false;
+        this.tutorialCompleted = true;
+        this.stopBattleMusicUI();
+        this.enterLobby(true);
+        await this.lobby3d.lookAtAngle(0, -0.05, 0);
+        await this.sleep(300);
+        await this.showSubtitles([
+          'Bạn chơi tốt lắm',
+          'Bây giờ bạn có thể chọn vật phẩm ở chiếc máy tính đằng kia'
+        ]);
+        await this.lobby3d.lookAtAngle(0.86, -0.08, 1200);
+        await this.sleep(350);
+        this.lobby3d.setLocked(false);
+        this.lobbyHint.classList.remove('hidden');
+      }
+
+      async handleLobbyInteract(type) {
+        if (this.lobby3d.cameraLocked) return;
+        this.sound.playItemUse();
+        if (type === 'robot') {
+          if (this.playerLoadout.length > 0 && this.playerLoadout.length < 5) {
+            this.lobby3d.setLocked(true);
+            this.lobbyHint.classList.add('hidden');
+            await this.showSubtitles([
+              { speaker: '🤖 ROBOT BARTENDER', text: 'Tính chơi solo à không nổi đâu, hãy quay lại với đầy đủ trang bị đi' }
+            ]);
+            this.lobby3d.setLocked(false);
+            this.lobbyHint.classList.remove('hidden');
+          } else {
+            this.renderBarLoadoutPreview();
+            this.barModal.classList.remove('hidden');
+          }
+        } else if (type === 'drunk_robot') {
+          this.lobby3d.setLocked(true);
+          this.lobbyHint.classList.add('hidden');
+          await this.showSubtitles([
+            { speaker: '🤖 ROBOT KHÁCH', text: '......' },
+            { speaker: '🤖 ROBOT KHÁCH', text: 'bzzzzzzz....bzzzz.....' },
+            { speaker: '🤖 ROBOT BARTENDER', text: 'cậu ta say rồi' }
+          ]);
+          this.lobby3d.setLocked(false);
+          this.lobbyHint.classList.remove('hidden');
+        } else if (type === 'computer') {
+          this.renderComputerModal();
+          this.computerModal.classList.remove('hidden');
+        } else if (type === 'bookshelf') {
+          this.renderCodexPage();
+          this.codexModal.classList.remove('hidden');
+        } else if (type === 'radio') {
+          const msg = this.sound.cycleRadio();
+          this.radioToast.textContent = msg;
+          this.radioToast.classList.remove('hidden');
+          clearTimeout(this.radioToastTimer);
+          this.radioToastTimer = setTimeout(() => this.radioToast.classList.add('hidden'), 2400);
+        }
+      }
+
+      renderBarLoadoutPreview() {
+        this.barLoadoutPreview.innerHTML = '';
+        if (this.playerLoadout.length === 0) {
+          this.barLoadoutPreview.textContent = 'Chưa chọn vật phẩm nào — Game sẽ tự động random 5 món mang vào ván đấu';
+          return;
+        }
+        this.playerLoadout.forEach(id => {
+          const def = ITEM_DEFS[id];
+          const pill = document.createElement('div');
+          pill.className = 'bar-item-pill';
+          pill.innerHTML = `${def.svg}<span>${def.name}</span>`;
+          this.barLoadoutPreview.appendChild(pill);
+        });
+      }
+
+      renderComputerModal() {
+        this.loadoutSlots.innerHTML = '';
+        for (let i = 0; i < 5; i++) {
+          const slot = document.createElement('div');
+          const itemId = this.playerLoadout[i];
+          slot.className = 'loadout-slot' + (itemId ? ' filled' : '');
+          if (itemId) {
+            const def = ITEM_DEFS[itemId];
+            slot.innerHTML = `${def.svg}<span>${def.name}</span>`;
+            slot.addEventListener('click', () => {
+              this.playerLoadout.splice(i, 1);
+              this.sound.playBlankClick();
+              this.renderComputerModal();
+            });
+          } else {
+            slot.textContent = `Ô ${i + 1}`;
+          }
+          slot.addEventListener('dragover', e => e.preventDefault());
+          slot.addEventListener('drop', e => {
+            e.preventDefault();
+            const droppedId = e.dataTransfer.getData('text/plain');
+            if (droppedId && ITEM_DEFS[droppedId] && this.playerLoadout.length < 5) {
+              this.playerLoadout.push(droppedId);
+              this.sound.playItemUse();
+              this.renderComputerModal();
+            }
+          });
+          this.loadoutSlots.appendChild(slot);
+        }
+
+        this.loadoutPool.innerHTML = '';
+        SELECTABLE_ITEM_KEYS.forEach(id => {
+          const def = ITEM_DEFS[id];
+          const card = document.createElement('div');
+          card.className = 'pool-card';
+          card.draggable = true;
+          card.innerHTML = `${def.svg}<div class="pool-card-name">${def.name}</div>`;
+          card.addEventListener('click', () => {
+            if (this.playerLoadout.length < 5) {
+              this.playerLoadout.push(id);
+              this.sound.playItemUse();
+              this.renderComputerModal();
+            }
+          });
+          card.addEventListener('dragstart', e => e.dataTransfer.setData('text/plain', id));
+          this.loadoutPool.appendChild(card);
+        });
+      }
+
+      renderCodexPage() {
+        const key = ALL_CODEX_KEYS[this.codexIndex];
+        const def = ITEM_DEFS[key];
+        document.getElementById('codex-icon').innerHTML = def.svg;
+        document.getElementById('codex-name').textContent = def.name;
+        document.getElementById('codex-desc').textContent = def.desc;
+        document.getElementById('codex-real').textContent = def.real;
+        document.getElementById('codex-page-num').textContent = `${this.codexIndex + 1} / ${ALL_CODEX_KEYS.length}`;
+      }
+
+      /* ================= KHỞI TẠO & CHẠY TRẬN ĐẤU ================= */
+      pickRandomLoadout(count = 5) {
+        return [...SELECTABLE_ITEM_KEYS].sort(() => Math.random() - 0.5).slice(0, count);
+      }
+
+      startMatch(isTutorial = false) {
+        this.matchToken++;
+        const token = this.matchToken;
+        this.tutorialMode = isTutorial;
+        this.lobby3d.stop();
+        this.sound.stopRadio();
+        this.showScreen(this.gameScreen);
+        this.gameOver = false;
+        this.isBusy = true;
+        this.clearInspectPopup();
+        this.btnExitTutorial.classList.toggle('hidden', !isTutorial);
+
+        // Phát nhạc nền trận đấu (ưu tiên file.mp3 bạn gửi) lặp lại đến hết ván đấu
+        this.sound.startBattleBgm();
+        this.battleBgmLabel.classList.remove('hidden');
+
+        if (isTutorial) {
+          this.matchPlayerPool = ['inspect', 'hotfix', 'overclock', 'firewall', 'flush'];
+          this.matchDealerPool = ['inspect', 'hotfix', 'firewall', 'flush', 'shuffle'];
+        } else {
+          this.matchPlayerPool = this.playerLoadout.length === 5 ? [...this.playerLoadout] : this.pickRandomLoadout(5);
+          this.matchDealerPool = this.pickRandomLoadout(5);
+        }
+
+        this.startStage(1, token);
+      }
+
+      async startStage(stageNum, token) {
+        if (token !== this.matchToken) return;
+        this.stage = stageNum;
+        this.round = 1;
+        const hp = STAGE_HP[stageNum - 1];
+        this.player = this.makeFighterState(hp);
+        this.dealer = this.makeFighterState(hp);
+        this.dealerRobotVisual.innerHTML = getRobotSVG(STAGE_ROBOTS[stageNum - 1]);
+        this.dealerTarget.classList.toggle('aggressive', stageNum === 3);
+
+        this.stageIndicator.textContent = this.tutorialMode ? `HƯỚNG DẪN • STAGE ${stageNum} / 3` : `STAGE ${stageNum} / 3`;
+        this.stageBigTitle.textContent = `STAGE ${stageNum}`;
+        this.stageBigSub.textContent = `HP: ${hp} vs ${hp}`;
+        this.stageOverlay.classList.remove('hidden');
+        this.renderAll();
+
+        await this.sleep(1350);
+        if (token !== this.matchToken) return;
+        this.stageOverlay.classList.add('hidden');
+
+        if (this.tutorialMode) {
+          if (stageNum === 1) {
+            await this.showSubtitles([
+              'Đạn ĐỎ là Đạn Thật — khi bắn trúng sẽ làm mất máu. Đạn XANH là Đạn Giả — bắn sẽ không mất máu.',
+              'Luật chơi cơ bản: Bạn có thể nhấn vào tôi để bắn đối thủ, hoặc nhấn "TỰ BẮN". Nếu tự bắn trúng Đạn Giả, bạn được giữ thêm lượt!',
+              'Phía trước mặt bạn là các vật phẩm hỗ trợ. Di chuột vào từng món để xem công dụng và nhấn trực tiếp để kích hoạt trước khi bắn.',
+              'Bây giờ hãy bắt đầu nhé!'
+            ]);
+          } else if (stageNum === 2) {
+            await this.showSubtitles(['Bạn cũng chơi giỏi đấy chứ']);
+          } else if (stageNum === 3) {
+            await this.showSubtitles(['Lần này tôi chơi nghiêm túc']);
+          }
+          if (token !== this.matchToken) return;
+        }
+
+        await this.startNewRound(token);
+      }
+
+      async startNewRound(token) {
+        if (token !== this.matchToken || this.gameOver) return;
+        this.isBusy = true;
+        this.dealerKnownShell = null;
+        this.dealerKnownIndices = {};
+        this.player.encrypted = false;
+        this.dealer.encrypted = false;
+
+        const liveCount = this.stage === 1 ? this.randInt(1, 2) : this.stage === 2 ? this.randInt(2, 3) : this.randInt(2, 4);
+        const blankCount = this.stage === 1 ? this.randInt(2, 3) : this.randInt(2, 4);
+        const shells = [];
+        for (let i = 0; i < liveCount; i++) shells.push('live');
+        for (let i = 0; i < blankCount; i++) shells.push('blank');
+        this.chamber = shells.sort(() => Math.random() - 0.5);
+
+        const giveCount = this.stage === 1 ? 2 : 3;
+        if (!this.player.memoryLeakNext) {
+          this.giveRandomItems(this.player, this.matchPlayerPool, giveCount, true);
+        } else {
+          this.player.memoryLeakNext = false;
+          this.setToast('MEMORY LEAK: Bạn không nhận được vật phẩm vòng này!');
+        }
+
+        if (!this.dealer.memoryLeakNext) {
+          this.giveRandomItems(this.dealer, this.matchDealerPool, giveCount, false);
+        } else {
+          this.dealer.memoryLeakNext = false;
+        }
+
+        this.renderAll();
+        await this.showChamberPreview(liveCount, blankCount, token);
+        if (token !== this.matchToken) return;
+
+        this.turn = 'player';
+        this.isBusy = false;
+        this.setToast(`Vòng ${this.round}: ${liveCount} đạn thật, ${blankCount} đạn giả.`);
+        this.renderAll();
+      }
+
+      giveRandomItems(fighter, pool, count, allowRoot) {
+        for (let i = 0; i < count; i++) {
+          if (fighter.items.length >= 8) break;
+          if (allowRoot && !this.tutorialMode && Math.random() < 0.01) {
+            fighter.items.push({ id: 'rootaccess', virus: false });
+          } else {
+            const pick = pool[Math.floor(Math.random() * pool.length)];
+            fighter.items.push({ id: pick, virus: false });
+          }
+        }
+      }
+
+      async showChamberPreview(liveCount, blankCount, token) {
+        this.previewTitle.textContent = `VÒNG ${this.round} — ${liveCount} THẬT / ${blankCount} GIẢ`;
+        this.previewShells.innerHTML = '';
+        for (let i = 0; i < liveCount; i++) {
+          const el = document.createElement('div'); el.className = 'shell-icon live';
+          this.previewShells.appendChild(el);
+        }
+        for (let i = 0; i < blankCount; i++) {
+          const el = document.createElement('div'); el.className = 'shell-icon blank';
+          this.previewShells.appendChild(el);
+        }
+        this.chamberPreview.classList.remove('hidden');
+        this.sound.playPumpRack();
+        await this.sleep(1900);
+        if (token !== this.matchToken) return;
+        this.chamberPreview.classList.add('hidden');
+      }
+
+      /* ================= BẮN SÚNG ================= */
+      async handleShot(shooterSide, targetSide, isBruteFollowup = false) {
+        const token = this.matchToken;
+        if (this.chamber.length === 0 || this.gameOver) return;
+        this.isBusy = true;
+        this.hideItemTooltip();
+        this.renderAll();
+
+        const shooter = shooterSide === 'player' ? this.player : this.dealer;
+        const target = targetSide === 'player' ? this.player : this.dealer;
+
+        this.shotgunEl.classList.remove('aim-dealer', 'aim-player', 'recoil-dealer', 'recoil-player');
+        this.shotgunEl.classList.add(targetSide === 'dealer' ? 'aim-dealer' : 'aim-player');
+        await this.sleep(360);
+        if (token !== this.matchToken) return;
+
+        const shell = this.chamber.shift();
+        this.dealerKnownShell = null;
+        this.shiftKnownIndices();
+
+        let keepTurn = false;
+        const dmg = shooter.overclock ? 2 : 1;
+        shooter.overclock = false;
+
+        if (shell === 'live') {
+          this.sound.playShotgunBlast(dmg > 1);
+          this.muzzleFlashEl.classList.remove('fire');
+          void this.muzzleFlashEl.offsetWidth;
+          this.muzzleFlashEl.classList.add('fire');
+          this.shotgunEl.classList.add(targetSide === 'dealer' ? 'recoil-dealer' : 'recoil-player');
+          this.triggerShake(dmg > 1 ? 'heavy' : 'light');
+
+          if (target.firewall) {
+            target.firewall = false;
+            this.setToast(`🛡️ FIREWALL của ${targetSide === 'player' ? 'Bạn' : 'Dealer'} đã chặn hoàn toàn phát đạn thật!`);
+          } else if (target.proxy && shooterSide !== targetSide) {
+            target.proxy = false;
+            this.setToast(`🔁 PROXY kích hoạt! Sát thương dội ngược lại ${shooterSide === 'player' ? 'Bạn' : 'Dealer'}!`);
+            this.applyDamage(shooterSide, dmg);
+          } else {
+            this.applyDamage(targetSide, dmg);
+          }
+        } else {
+          this.sound.playBlankClick();
+          this.setToast(targetSide === shooterSide
+            ? `${shooterSide === 'player' ? 'Bạn' : 'Dealer'} tự bắn trúng ĐẠN GIẢ — được giữ lượt!`
+            : 'Tách! Viên đạn giả vô hại.');
+          if (targetSide === shooterSide) keepTurn = true;
+        }
+
+        this.fx.ejectShell(shell === 'live');
+        this.shotgunEl.classList.add('rack');
+        await this.sleep(240);
+        this.shotgunEl.classList.remove('rack', 'recoil-dealer', 'recoil-player');
+        this.renderAll();
+
+        await this.sleep(520);
+        if (token !== this.matchToken) return;
+        this.shotgunEl.classList.remove('aim-dealer', 'aim-player');
+
+        if (await this.checkEndOrNextStage(token)) return;
+        if (isBruteFollowup) return;
+
+        if (this.chamber.length === 0) {
+          this.round++;
+          await this.startNewRound(token);
+          return;
+        }
+
+        if (!keepTurn) {
+          const oppFighter = shooterSide === 'player' ? this.dealer : this.player;
+          this.clearOneTurnShields(oppFighter);
+          const nextSide = shooterSide === 'player' ? 'dealer' : 'player';
+          const nextFighter = nextSide === 'player' ? this.player : this.dealer;
+          if (nextFighter.skipNextTurn) {
+            nextFighter.skipNextTurn = false;
+            this.setToast(`🔒 DEADLOCK: ${nextSide === 'player' ? 'Bạn' : 'Dealer'} bị mất lượt!`);
+            this.turn = shooterSide;
+          } else {
+            this.turn = nextSide;
+          }
+        }
+
+        this.isBusy = false;
+        this.renderAll();
+        if (this.turn === 'dealer') this.runDealerTurn(token);
+      }
+
+      clearOneTurnShields(fighter) {
+        fighter.firewall = false;
+        fighter.proxy = false;
+        fighter.backupHp = null;
+      }
+
+      applyDamage(side, amount) {
+        const fighter = side === 'player' ? this.player : this.dealer;
+        const prevBackup = fighter.backupHp;
+        fighter.hp = Math.max(0, fighter.hp - amount);
+
+        if (side === 'player') {
+          this.damageFlashEl.classList.add('active');
+          setTimeout(() => this.damageFlashEl.classList.remove('active'), 180);
+          this.fx.spawnBlood(0.5, 0.8, 28);
+        } else {
+          this.dealerTarget.classList.remove('hit');
+          void this.dealerTarget.offsetWidth;
+          this.dealerTarget.classList.add('hit');
+          this.fx.spawnBlood(0.5, 0.25, 28);
+        }
+
+        if (prevBackup !== null) {
+          fighter.backupHp = null;
+          fighter.hp = prevBackup;
+          this.setToast(`💾 BACKUP kích hoạt! Khôi phục máu của ${side === 'player' ? 'Bạn' : 'Dealer'} về ${prevBackup} HP.`);
+        } else {
+          this.setToast(`💥 ĐẠN THẬT! ${side === 'player' ? 'Bạn' : 'Dealer'} mất ${amount} HP.`);
+        }
+      }
+
+      async checkEndOrNextStage(token) {
+        if (this.player.hp <= 0) {
+          this.gameOver = true;
+          this.isBusy = false;
+          this.stopBattleMusicUI();
+          this.endBox.className = 'end-box defeat';
+          this.endTitle.textContent = 'YOU DIED';
+          this.endSubtitle.textContent = 'Bạn đã gục ngã tại bàn đấu Unmaned Chamber.';
+          this.showScreen(this.endScreen);
+          return true;
+        }
+        if (this.dealer.hp <= 0) {
+          if (this.stage < 3) {
+            await this.sleep(650);
+            if (token !== this.matchToken) return true;
+            await this.startStage(this.stage + 1, token);
+            return true;
+          } else {
+            this.gameOver = true;
+            this.isBusy = false;
+            this.stopBattleMusicUI();
+            if (this.tutorialMode) {
+              await this.sleep(650);
+              if (token !== this.matchToken) return true;
+              await this.playTutorialOutro();
+            } else {
+              this.endBox.className = 'end-box victory';
+              this.endTitle.textContent = 'YOU SURVIVED';
+              this.endSubtitle.textContent = 'Bạn đã vượt qua cả 3 Stage và đánh bại Robot Bartender!';
+              this.showScreen(this.endScreen);
+            }
+            return true;
+          }
+        }
+        return false;
+      }
+
+      /* ================= SỬ DỤNG 21 VẬT PHẨM ================= */
+      async useItem(side, index) {
+        const token = this.matchToken;
+        const user = side === 'player' ? this.player : this.dealer;
+        const opp = side === 'player' ? this.dealer : this.player;
+        const item = user.items[index];
+        if (!item) return;
+
+        this.isBusy = true;
+        this.hideItemTooltip();
+        user.items.splice(index, 1);
+        this.sound.playItemUse();
+
+        if (item.virus) {
+          this.setToast(`☣️ VIRUS phát nổ! ${side === 'player' ? 'Bạn' : 'Dealer'} mất 1 HP khi dùng ${ITEM_DEFS[item.id].name}!`);
+          this.applyDamage(side, 1);
+          this.renderAll();
+          await this.sleep(550);
+          if (token !== this.matchToken || await this.checkEndOrNextStage(token)) return;
+        }
+
+        const id = item.id;
+        const who = side === 'player' ? 'Bạn' : 'Dealer';
+
+        if (id === 'inspect') {
+          const next = this.chamber[0];
+          if (side === 'player') {
+            this.showInspectPopup(next);
+            this.setToast(`🔍 INSPECT: Viên hiện tại là ${next === 'live' ? 'ĐẠN THẬT' : 'ĐẠN GIẢ'}.`);
+            await this.sleep(350);
+          } else {
+            this.dealerKnownShell = next;
+            this.setToast('🔍 Dealer đã dùng Inspect để soi viên đạn trong nòng.');
+            await this.sleep(650);
+          }
+        } else if (id === 'overclock') {
+          user.overclock = true;
+          this.setToast(`⚡ ${who} kích hoạt OVERCLOCK (x2 sát thương phát tiếp theo).`);
+        } else if (id === 'hotfix') {
+          user.hp = Math.min(user.maxHp, user.hp + 1);
+          this.setToast(`➕ ${who} dùng HOTFIX, hồi +1 HP.`);
+        } else if (id === 'flush') {
+          if (this.chamber.length > 0) {
+            const ejected = this.chamber.shift();
+            this.dealerKnownShell = null;
+            this.shiftKnownIndices();
+            this.fx.ejectShell(ejected === 'live');
+            this.sound.playPumpRack();
+            this.setToast(`💨 ${who} dùng FLUSH — đẩy ra 1 viên ${ejected === 'live' ? 'ĐẠN THẬT' : 'ĐẠN GIẢ'}.`);
+          }
+        } else if (id === 'deadlock') {
+          opp.skipNextTurn = true;
+          this.setToast(`🔒 ${who} dùng DEADLOCK — đối thủ mất lượt kế tiếp!`);
+        } else if (id === 'bitflip') {
+          if (this.chamber.length > 0) {
+            this.chamber[0] = this.chamber[0] === 'live' ? 'blank' : 'live';
+            this.dealerKnownShell = null;
+            delete this.dealerKnownIndices[0];
+            this.setToast(`🔀 ${who} dùng BIT-FLIP — đảo trạng thái viên đạn hiện tại!`);
+          }
+        } else if (id === 'hijack') {
+          if (opp.encrypted || opp.items.length === 0) {
+            this.setToast(`🔐 HIJACK thất bại (${opp.encrypted ? 'đối thủ đã Encrypt' : 'đối thủ không có đồ'}).`);
+          } else if (side === 'player') {
+            const stolenIdx = await this.openHijackPicker();
+            if (stolenIdx !== null && opp.items[stolenIdx]) {
+              const stolen = opp.items.splice(stolenIdx, 1)[0];
+              stolen.virus = false;
+              user.items.push(stolen);
+              this.setToast(`🧲 Bạn đã HIJACK thành công ${ITEM_DEFS[stolen.id].name} (vô hiệu hóa Virus)!`);
+            }
+          } else {
+            const rIdx = Math.floor(Math.random() * opp.items.length);
+            const stolen = opp.items.splice(rIdx, 1)[0];
+            stolen.virus = false;
+            user.items.push(stolen);
+            this.setToast(`🧲 Dealer đã HIJACK mất ${ITEM_DEFS[stolen.id].name} của bạn!`);
+          }
+        } else if (id === 'backdoor') {
+          if (this.chamber.length > 0) {
+            const rIdx = Math.floor(Math.random() * this.chamber.length);
+            const sType = this.chamber[rIdx];
+            if (side === 'player') {
+              this.setToast(`🚪 BACKDOOR: Viên thứ #${rIdx + 1} là ${sType === 'live' ? 'ĐẠN THẬT' : 'ĐẠN GIẢ'}!`);
+            } else {
+              this.dealerKnownIndices[rIdx] = sType;
+              this.setToast('🚪 Dealer đã dùng Backdoor đọc dữ liệu băng đạn.');
+            }
+          }
+        } else if (id === 'firewall') {
+          user.firewall = true;
+          this.setToast(`🛡️ ${who} dựng FIREWALL — chặn 1 phát đạn thật tiếp theo.`);
+        } else if (id === 'shuffle') {
+          this.chamber.sort(() => Math.random() - 0.5);
+          this.dealerKnownShell = null;
+          this.dealerKnownIndices = {};
+          this.sound.playPumpRack();
+          this.setToast(`🔀 ${who} dùng SHUFFLE — xáo trộn toàn bộ băng đạn!`);
+        } else if (id === 'backup') {
+          user.backupHp = user.hp;
+          this.setToast(`💾 ${who} tạo điểm BACKUP tại ${user.hp} HP.`);
+        } else if (id === 'virus') {
+          if (opp.encrypted || opp.items.length === 0) {
+            this.setToast(`☣️ VIRUS thất bại (${opp.encrypted ? 'đối thủ đã Encrypt' : 'không có mục tiêu'}).`);
+          } else {
+            const candidates = opp.items.filter(it => !it.virus);
+            if (candidates.length > 0) {
+              candidates[Math.floor(Math.random() * candidates.length)].virus = true;
+              this.setToast(`☣️ ${who} đã gài VIRUS vào 1 vật phẩm của đối thủ!`);
+            }
+          }
+        } else if (id === 'forcequit') {
+          this.setToast(`❌ ${who} dùng FORCE QUIT — hủy băng đạn hiện tại và nạp băng mới!`);
+          this.renderAll();
+          await this.sleep(650);
+          this.round++;
+          await this.startNewRound(token);
+          return;
+        } else if (id === 'bruteforce') {
+          this.setToast(`💥 ${who} kích hoạt BRUTE FORCE — xả 2 phát liên tiếp!`);
+          this.renderAll();
+          const targetSide = side === 'player' ? 'dealer' : 'player';
+          await this.handleShot(side, targetSide, true);
+          if (token !== this.matchToken || this.gameOver) return;
+          if (this.chamber.length > 0) {
+            await this.handleShot(side, targetSide, false);
+            return;
+          } else {
+            this.round++;
+            await this.startNewRound(token);
+            return;
+          }
+        } else if (id === 'syntaxerror') {
+          opp.firewall = false; opp.proxy = false; opp.backupHp = null; opp.overclock = false;
+          this.setToast(`⚠️ ${who} dùng SYNTAX ERROR — xóa sạch toàn bộ hiệu ứng của đối thủ!`);
+        } else if (id === 'memoryleak') {
+          opp.memoryLeakNext = true;
+          this.setToast(`💧 ${who} dùng MEMORY LEAK — đối thủ không nhận được đồ đợt nạp sau!`);
+        } else if (id === 'proxy') {
+          user.proxy = true;
+          this.setToast(`🔁 ${who} bật PROXY — phản ngược sát thương đạn thật lượt tới!`);
+        } else if (id === 'encrypt') {
+          user.encrypted = true;
+          this.setToast(`🔐 ${who} bật ENCRYPT — bảo vệ toàn bộ vật phẩm đến hết vòng!`);
+        } else if (id === 'clone') {
+          if (user.items.length > 0 && user.items.length < 8) {
+            const pick = user.items[Math.floor(Math.random() * user.items.length)];
+            user.items.push({ id: pick.id, virus: false });
+            this.setToast(`📑 ${who} dùng CLONE — nhân bản thêm 1 ${ITEM_DEFS[pick.id].name}!`);
+          } else {
+            this.setToast(`📑 ${who} dùng CLONE nhưng không có vật phẩm hợp lệ để nhân bản.`);
+          }
+        } else if (id === 'reroll') {
+          const count = user.items.length;
+          const pool = side === 'player' ? this.matchPlayerPool : this.matchDealerPool;
+          user.items = [];
+          for (let i = 0; i < count; i++) {
+            const rId = pool[Math.floor(Math.random() * pool.length)];
+            user.items.push({ id: rId, virus: false });
+          }
+          this.setToast(`🔄 ${who} nhấn F5 (REROLL) — làm mới toàn bộ vật phẩm trên bàn!`);
+        } else if (id === 'rootaccess') {
+          const pickedIdx = await this.playRootTakeoverAndPickShell(token);
+          if (token !== this.matchToken) return;
+          if (pickedIdx !== null && this.chamber[pickedIdx]) {
+            const chosen = this.chamber.splice(pickedIdx, 1)[0];
+            this.chamber.unshift(chosen);
+            this.dealerKnownShell = null;
+            this.dealerKnownIndices = {};
+            this.setToast(`🟢 ROOT ACCESS: Đã nạp trực tiếp viên ${chosen === 'live' ? 'ĐẠN THẬT' : 'ĐẠN GIẢ'} lên đầu nòng!`);
+          }
+        }
+
+        this.renderAll();
+        if (this.chamber.length === 0) {
+          await this.sleep(600);
+          if (token !== this.matchToken) return;
+          this.round++;
+          await this.startNewRound(token);
+          return;
+        }
+
+        if (side === 'player') {
+          this.isBusy = false;
+          this.renderAll();
+        }
+      }
+
+      openHijackPicker() {
+        return new Promise(resolve => {
+          this.pickerTitle.textContent = '🧲 HIJACK — CHỌN VẬT PHẨM CỦA DEALER ĐỂ CƯỚP';
+          this.pickerGrid.innerHTML = '';
+          this.pickerCancel.classList.remove('hidden');
+
+          const cleanup = (val) => {
+            this.pickerEl.classList.add('hidden');
+            this.pickerCancel.onclick = null;
+            resolve(val);
+          };
+
+          this.dealer.items.forEach((it, idx) => {
+            const def = ITEM_DEFS[it.id];
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'picker-choice-btn';
+            btn.innerHTML = `${def.svg}<span>${def.name}${it.virus ? ' ☣️' : ''}</span>`;
+            btn.addEventListener('click', () => cleanup(idx));
+            this.pickerGrid.appendChild(btn);
+          });
+
+          this.pickerCancel.onclick = () => cleanup(null);
+          this.pickerEl.classList.remove('hidden');
+        });
+      }
+
+      async playRootTakeoverAndPickShell(token) {
+        this.sound.playRootGlitch();
+        this.rootTerminal.innerHTML = '';
+        this.rootOverlay.classList.remove('hidden');
+        const lines = [
+          '> sudo su - root',
+          '> BYPASSING CHAMBER KERNEL... [OK]',
+          '> UID=0 (ROOT) ACCESS GRANTED',
+          '> DUMPING ACTIVE CHAMBER MEMORY...'
+        ];
+        for (const line of lines) {
+          if (token !== this.matchToken) return null;
+          const p = document.createElement('div');
+          p.textContent = line;
+          this.rootTerminal.appendChild(p);
+          await this.sleep(320);
+        }
+        await this.sleep(320);
+        if (token !== this.matchToken) return null;
+        this.rootOverlay.classList.add('hidden');
+
+        return new Promise(resolve => {
+          this.pickerTitle.textContent = '🟢 ROOT ACCESS — CHỌN 1 VIÊN ĐẠN ĐỂ NẠP LÊN NÒNG';
+          this.pickerGrid.innerHTML = '';
+          this.pickerCancel.classList.add('hidden');
+
+          this.chamber.forEach((shellType, idx) => {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'picker-choice-btn';
+            btn.innerHTML = `<div class="shell-icon ${shellType}" style="width:18px;height:40px;"></div><span>#${idx + 1} ${shellType === 'live' ? 'THẬT' : 'GIẢ'}</span>`;
+            btn.addEventListener('click', () => {
+              this.pickerEl.classList.add('hidden');
+              resolve(idx);
+            });
+            this.pickerGrid.appendChild(btn);
+          });
+          this.pickerEl.classList.remove('hidden');
+        });
+      }
+
+      shiftKnownIndices() {
+        const next = {};
+        Object.keys(this.dealerKnownIndices).forEach(k => {
+          const ni = Number(k) - 1;
+          if (ni >= 0) next[ni] = this.dealerKnownIndices[k];
+        });
+        this.dealerKnownIndices = next;
+      }
+
+      /* ================= AI DEALER ================= */
+      async runDealerTurn(token) {
+        if (token !== this.matchToken || this.gameOver || this.turn !== 'dealer') return;
+        this.isBusy = true;
+        this.renderAll();
+
+        let mistakeChance = 0.24;
+        let maxItemsPerTurn = 2;
+        if (this.tutorialMode) {
+          if (this.stage === 1) { mistakeChance = 0.56; maxItemsPerTurn = 1; }
+          else if (this.stage === 2) { mistakeChance = 0.42; maxItemsPerTurn = 1; }
+          else { mistakeChance = 0.30; maxItemsPerTurn = 2; }
+        }
+
+        await this.sleep(800);
+        if (token !== this.matchToken || this.gameOver) return;
+
+        let usedItems = 0;
+        while (usedItems < maxItemsPerTurn && this.dealer.items.length > 0 && this.chamber.length > 0 && !this.gameOver) {
+          const pickIdx = this.pickDealerItemIndex();
+          if (pickIdx === -1) break;
+          const chips = this.dealerItemsEl.querySelectorAll('.dealer-item-chip');
+          if (chips[pickIdx]) chips[pickIdx].classList.add('highlight-use');
+          await this.sleep(420);
+          if (token !== this.matchToken || this.gameOver) return;
+          const itemId = this.dealer.items[pickIdx].id;
+          await this.useItem('dealer', pickIdx);
+          if (token !== this.matchToken || this.gameOver || this.turn !== 'dealer') return;
+          usedItems++;
+          if (itemId === 'forcequit' || itemId === 'bruteforce') return;
+          await this.sleep(620);
+          if (token !== this.matchToken || this.gameOver) return;
+        }
+
+        if (this.chamber.length === 0 || this.gameOver) return;
+
+        const known = this.dealerKnownShell || this.dealerKnownIndices[0] || null;
+        let shootPlayer = true;
+
+        if (known === 'live') {
+          shootPlayer = Math.random() > (mistakeChance * 0.35);
+        } else if (known === 'blank') {
+          shootPlayer = Math.random() < (mistakeChance * 0.55);
+        } else {
+          const liveRatio = this.chamber.filter(s => s === 'live').length / this.chamber.length;
+          if (Math.random() < mistakeChance) {
+            shootPlayer = Math.random() < 0.5;
+          } else {
+            shootPlayer = liveRatio >= 0.5;
+          }
+        }
+
+        await this.handleShot('dealer', shootPlayer ? 'player' : 'dealer');
+      }
+
+      pickDealerItemIndex() {
+        const items = this.dealer.items;
+        const find = (id) => items.findIndex(it => it.id === id && !it.virus);
+        const known = this.dealerKnownShell || this.dealerKnownIndices[0] || null;
+
+        if (this.dealer.hp < this.dealer.maxHp && find('hotfix') !== -1) return find('hotfix');
+        if (!known && find('inspect') !== -1) return find('inspect');
+        if (known === 'live' && !this.dealer.overclock && find('overclock') !== -1) return find('overclock');
+        if (known === 'blank' && find('flush') !== -1) return find('flush');
+        if ((this.player.firewall || this.player.proxy || this.player.backupHp !== null) && find('syntaxerror') !== -1) return find('syntaxerror');
+        if (!this.dealer.firewall && find('firewall') !== -1) return find('firewall');
+        if (!this.dealer.proxy && find('proxy') !== -1) return find('proxy');
+        if (this.dealer.backupHp === null && this.dealer.hp <= 2 && find('backup') !== -1) return find('backup');
+        if (!this.player.skipNextTurn && find('deadlock') !== -1) return find('deadlock');
+        if (this.player.items.length > 0 && !this.player.encrypted && find('virus') !== -1) return find('virus');
+        if (this.player.items.length > 0 && !this.player.encrypted && find('hijack') !== -1 && Math.random() < 0.55) return find('hijack');
+        if (this.chamber.length >= 2 && known === 'live' && find('bruteforce') !== -1) return find('bruteforce');
+        if (find('memoryleak') !== -1 && Math.random() < 0.5) return find('memoryleak');
+        if (find('encrypt') !== -1 && !this.dealer.encrypted && Math.random() < 0.45) return find('encrypt');
+        if (find('backdoor') !== -1 && Math.random() < 0.45) return find('backdoor');
+        if (find('shuffle') !== -1 && Math.random() < 0.3) return find('shuffle');
+        return -1;
+      }
+
+      /* ================= RENDER GIAO DIỆN TRẬN ĐẤU ================= */
+      renderAll() {
+        this.shellsRemainingNum.textContent = this.chamber.length;
+        this.turnBanner.textContent = this.turn === 'player' ? 'LƯỢT CỦA BẠN' : 'LƯỢT DEALER';
+        this.turnBanner.classList.toggle('dealer-turn', this.turn === 'dealer');
+
+        const canAct = this.turn === 'player' && !this.isBusy && !this.gameOver;
+        this.dealerTarget.disabled = !canAct;
+        this.btnShootSelf.disabled = !canAct;
+        this.shotgunEl.classList.toggle('sawed', this.player.overclock || this.dealer.overclock);
+        this.vignetteEl.classList.toggle('low-hp', this.player.hp === 1 && !this.gameOver);
+
+        this.renderHp(this.playerHpBlocks, this.playerHpText, this.player, 'player-on');
+        this.renderHp(this.dealerHpBlocks, this.dealerHpText, this.dealer, 'dealer-on');
+        this.renderStatus(this.playerStatus, this.player);
+        this.renderStatus(this.dealerStatus, this.dealer);
+        this.renderDealerItems();
+        this.renderPlayerItems(canAct);
+      }
+
+      renderHp(container, textEl, fighter, onClass) {
+        container.innerHTML = '';
+        for (let i = 0; i < fighter.maxHp; i++) {
+          const seg = document.createElement('div');
+          seg.className = 'hp-seg' + (i < fighter.hp ? ' ' + onClass : '');
+          container.appendChild(seg);
+        }
+        textEl.textContent = `${fighter.hp}/${fighter.maxHp}`;
+      }
+
+      renderStatus(container, fighter) {
+        const icons = [];
+        if (fighter.overclock) icons.push('<span title="Overclock (x2 Sát thương)">⚡</span>');
+        if (fighter.firewall) icons.push('<span title="Firewall (Chặn 1 đạn thật)">🛡️</span>');
+        if (fighter.proxy) icons.push('<span title="Proxy (Phản sát thương)">🔁</span>');
+        if (fighter.backupHp !== null) icons.push(`<span title="Backup (${fighter.backupHp} HP)">💾</span>`);
+        if (fighter.encrypted) icons.push('<span title="Encrypt (Bảo vệ đồ)">🔐</span>');
+        if (fighter.skipNextTurn) icons.push('<span title="Deadlock (Mất lượt)">🔒</span>');
+        if (fighter.memoryLeakNext) icons.push('<span title="Memory Leak">💧</span>');
+        container.innerHTML = icons.join('');
+      }
+
+      renderDealerItems() {
+        this.dealerItemsEl.innerHTML = '';
+        this.dealer.items.forEach(it => {
+          const def = ITEM_DEFS[it.id];
+          const chip = document.createElement('div');
+          chip.className = 'dealer-item-chip' + (it.virus ? ' infected' : '');
+          chip.innerHTML = def.svg;
+          chip.addEventListener('mouseenter', () => this.showItemTooltip(chip, def, it.virus));
+          chip.addEventListener('mouseleave', () => this.hideItemTooltip());
+          this.dealerItemsEl.appendChild(chip);
+        });
+      }
+
+      renderPlayerItems(canAct) {
+        this.playerItemsEl.innerHTML = '';
+        this.player.items.forEach((it, idx) => {
+          const def = ITEM_DEFS[it.id];
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'player-item-btn' + (it.virus ? ' infected' : '') + (it.id === 'rootaccess' ? ' root-item' : '');
+          btn.disabled = !canAct;
+          btn.innerHTML = `${def.svg}<span>${def.name}</span>`;
+          btn.addEventListener('click', () => {
+            if (this.turn === 'player' && !this.isBusy && !this.gameOver) this.useItem('player', idx);
+          });
+          btn.addEventListener('mouseenter', () => this.showItemTooltip(btn, def, it.virus));
+          btn.addEventListener('mouseleave', () => this.hideItemTooltip());
+          this.playerItemsEl.appendChild(btn);
+        });
+      }
+
+      showItemTooltip(anchorEl, def, isInfected) {
+        const vpRect = this.viewport.getBoundingClientRect();
+        const elRect = anchorEl.getBoundingClientRect();
+        this.itemTooltipIcon.innerHTML = def.svg;
+        this.itemTooltipName.textContent = def.name;
+        this.itemTooltipName.className = 'item-tooltip-name' + (def.id === 'rootaccess' ? ' root-name' : '');
+        this.itemTooltipVirus.classList.toggle('hidden', !isInfected);
+        this.itemTooltipDesc.textContent = def.desc;
+
+        let cx = elRect.left - vpRect.left + elRect.width / 2;
+        const topY = elRect.top - vpRect.top - 10;
+        cx = Math.max(165, Math.min(vpRect.width - 165, cx));
+        this.itemTooltip.style.left = `${cx}px`;
+        this.itemTooltip.style.top = `${Math.max(96, topY)}px`;
+        this.itemTooltip.classList.remove('hidden');
+      }
+
+      hideItemTooltip() {
+        this.itemTooltip.classList.add('hidden');
+      }
+
+      setToast(msg) { this.actionToast.textContent = msg; }
+
+      triggerShake(level) {
+        this.viewport.classList.remove('shake-heavy', 'shake-light');
+        void this.viewport.offsetWidth;
+        this.viewport.classList.add(level === 'heavy' ? 'shake-heavy' : 'shake-light');
+        setTimeout(() => this.viewport.classList.remove('shake-heavy', 'shake-light'), 450);
+      }
+
+      sleep(ms) { return new Promise(r => setTimeout(r, ms)); }
+      randInt(min, max) { return Math.floor(Math.random() * (max - min + 1)) + min; }
+    }
+
+    function initUnmanedChamber() {
+      if (window.__unmanedChamberGame) return;
+      window.__unmanedChamberGame = new BuckshotGame();
+    }
+
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', initUnmanedChamber);
+    } else {
+      initUnmanedChamber();
+    }
+  </script>
+</body>
+</html>
